@@ -1,6 +1,6 @@
 # FDBase Organization CI/CD Standard (DECISIONS #23)
 
-> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下全部现有与未来仓库（`fdbase`、`desktop`、`mobile`、`plugins`、`templates`、`registry`、`site` 及新增扩展/工具仓）。
+> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下全部现有与未来仓库（`fdbase`、`desktop`、`ios`、`android`、`plugins`、`templates`、`registry`、`site` 及新增扩展/工具仓）。
 >
 > **English Summary**: Every repository under `github.com/fdbase` follows one ultra-fast, deterministic, zero-AI-review, 100% GitHub-hosted CI/CD baseline. All always-on cloud AI review gates and Mac mini self-hosted runners are permanently retired.
 
@@ -301,7 +301,11 @@ jobs:
           done
 ```
 
-### 4.5 Mobile Repository (Android + iOS Path-Filtered Pattern)
+### 4.5 Native Mobile Repositories (Standalone `fdbase/android` & `fdbase/ios`)
+
+Android (`fdbase/android`) and iOS (`fdbase/ios`) live in independent pure-native repositories so each platform runs its own deterministic CI without cross-platform path-filter bloat:
+
+#### Android (`fdbase/android` — `ubuntu-latest`, JDK 21)
 
 ```yaml
 name: CI
@@ -321,48 +325,10 @@ permissions:
   contents: read
 
 jobs:
-  plan:
-    name: Plan Affected Platforms
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      android: ${{ steps.plan.outputs.android }}
-      ios: ${{ steps.plan.outputs.ios }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-      - id: plan
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE: ${{ github.event.before }}
-        run: |
-          set -euo pipefail
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "android=true" >> "${GITHUB_OUTPUT}"
-            echo "ios=true" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          base="${PR_BASE:-${PUSH_BEFORE}}"
-          if [[ -z "${base}" || "${base}" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
-            echo "android=true" >> "${GITHUB_OUTPUT}"
-            echo "ios=true" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          changed="$(git diff --name-only "${base}...HEAD")"
-          android=false; ios=false
-          if echo "${changed}" | grep -qE '^(android/|shared/|\.github/workflows/ci\.yml$)'; then android=true; fi
-          if echo "${changed}" | grep -qE '^(ios/|shared/|\.github/workflows/ci\.yml$)'; then ios=true; fi
-          echo "android=${android}" >> "${GITHUB_OUTPUT}"
-          echo "ios=${ios}" >> "${GITHUB_OUTPUT}"
-
   hygiene:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 
   android:
-    needs: [plan]
-    if: needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -370,14 +336,51 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v4
-      - run: ./gradlew --build-cache --parallel check
-        working-directory: android
+      - run: ./gradlew --build-cache --parallel check :app:assembleDebug
+
+  ci-gate:
+    name: CI Gate
+    needs: [hygiene, android]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_ANDROID: ${{ needs.android.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_HYGIENE}" "${RES_ANDROID}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
+#### iOS (`fdbase/ios` — `macos-latest`, Swift 6 / Xcode)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 
   ios:
-    needs: [plan]
-    if: needs.plan.outputs.ios == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -385,30 +388,27 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            ios/.build
-            ios/.derived-data
+            .build
+            .derived-data
             ~/Library/Caches/org.swift.swiftpm
-          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.resolved', 'ios/Package.swift') }}
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
           restore-keys: |
             ios-spm-${{ runner.os }}-
-      - run: swift test
-        working-directory: ios
+      - run: swift test --disable-index-store --parallel -Xswiftc -warnings-as-errors
 
   ci-gate:
     name: CI Gate
-    needs: [plan, hygiene, android, ios]
+    needs: [hygiene, ios]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
-          RES_PLAN: ${{ needs.plan.result }}
           RES_HYGIENE: ${{ needs.hygiene.result }}
-          RES_ANDROID: ${{ needs.android.result }}
           RES_IOS: ${{ needs.ios.result }}
         run: |
           set -euo pipefail
-          for res in "${RES_PLAN}" "${RES_HYGIENE}" "${RES_ANDROID}" "${RES_IOS}"; do
+          for res in "${RES_HYGIENE}" "${RES_IOS}"; do
             [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
           done
 ```
