@@ -26,7 +26,8 @@ Security fixes are maintained for the **latest minor release** and the **`main`*
 | :--- | :--- |
 | [`fdbase/fdbase`](https://github.com/fdbase/fdbase) (Core server, Web OS, CLI, OSDK) | Latest release & `main` |
 | [`fdbase/desktop`](https://github.com/fdbase/desktop) (Electron thin shell & Rust edge daemon) | Latest release & `main` |
-| [`fdbase/mobile`](https://github.com/fdbase/mobile) (Android & iOS native clients) | Latest release & `main` |
+| [`fdbase/ios`](https://github.com/fdbase/ios) (Swift 6 / SwiftUI native iOS client) | Latest release & `main` |
+| [`fdbase/android`](https://github.com/fdbase/android) (Kotlin 2 / Jetpack Compose native Android client) | Latest release & `main` |
 | [`fdbase/plugins`](https://github.com/fdbase/plugins) · [`fdbase/templates`](https://github.com/fdbase/templates) · [`fdbase/registry`](https://github.com/fdbase/registry) · [`fdbase/site`](https://github.com/fdbase/site) | Latest release & `main` |
 
 Published advisories and yanked-release notices are distributed via GitHub Security Advisories and the official security Atom feed at [`https://fdbase.com/releases/security-atom.xml`](https://fdbase.com/releases/security-atom.xml).
@@ -39,7 +40,7 @@ Reports targeting the following FDBase security boundaries are especially high p
 - **Process, Filesystem & Network Isolation**: Dual-UID container/process boundaries (UID `10001` `fdbased` / UID `10002` `fdbase-agent`), `cap_drop: [ALL]`, VFS path traversal / symlink escape (`os.Root`), and SSRF egress firewall (`netsec`).
 - **Secret Custody & Vault**: `.master.key` (`0600`) custody, Vault secret leakage, LLM Gateway `RunToken` / `local_only` policy bypasses, or unintended secret exposure in logs/exports.
 - **Cryptographic Supply Chain & Verification**: Dual-layer **Ed25519** signature verification, anti-rollback (`seq`) and anti-freeze (`expires_at`) enforcement across `.fdbpkg` fit-out bundles, `fdbase/registry` manifests, and `fdbase-updater` updates.
-- **Clients & Extensions**: Electron thin-shell preload / same-origin / `fdb://` deep-link validation (`fdbase/desktop`), native client credential storage (`fdbase/mobile`), and official plugin / sidecar isolation (`fdbase/plugins`).
+- **Clients & Extensions**: Electron thin-shell preload / same-origin / `fdb://` deep-link validation (`fdbase/desktop`), native client credential storage (`fdbase/ios`, `fdbase/android`), and official plugin / sidecar isolation (`fdbase/plugins`).
 
 ## Response Timeline & Disclosure
 

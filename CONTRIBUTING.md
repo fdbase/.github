@@ -6,7 +6,7 @@ Thank you for contributing to [`github.com/fdbase`](https://github.com/fdbase)! 
 
 FDBase repositories follow a clear tiered licensing model owned by **Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司)**:
 
-- **Core & Clients (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/mobile`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](COMMERCIAL_LICENSE.md)).
+- **Core & Clients (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](COMMERCIAL_LICENSE.md)).
 - **Ecosystem SDKs, Plugins, Templates & Registry (`server/pkg/extsdk`, `sdk/*`, `fdbase/plugins`, `fdbase/templates`, `fdbase/registry`)**: pure **Apache License 2.0**.
 - **Website & Brand Assets (`fdbase/site`)**: **All Rights Reserved**.
 

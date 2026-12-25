@@ -16,7 +16,8 @@ Need help with FDBase? Use the channel that best matches your question:
 
 - **Core server, Web OS, CLI & OSDK**: [`fdbase/fdbase`](https://github.com/fdbase/fdbase/issues)
 - **Desktop app & Rust edge daemon**: [`fdbase/desktop`](https://github.com/fdbase/desktop/issues)
-- **Android & iOS native apps**: [`fdbase/mobile`](https://github.com/fdbase/mobile/issues)
+- **iOS native app**: [`fdbase/ios`](https://github.com/fdbase/ios/issues)
+- **Android native app**: [`fdbase/android`](https://github.com/fdbase/android/issues)
 - **Official plugins**: [`fdbase/plugins`](https://github.com/fdbase/plugins/issues)
 - **Official templates & themes**: [`fdbase/templates`](https://github.com/fdbase/templates/issues)
 - **Signed extension registry**: [`fdbase/registry`](https://github.com/fdbase/registry/issues)

@@ -53,13 +53,14 @@ Open **`http://localhost:8080`** to explore the Zero-API-Key `/setup` interactiv
 
 > If FDBase helps your team, star **[`fdbase/fdbase`](https://github.com/fdbase/fdbase)** on GitHub and follow **[@realchendahuang](https://x.com/realchendahuang)** on X for release notes and engineering updates.
 
-## 7-Repository Architecture
+## Repository Architecture
 
 | Repository | Role |
 | :--- | :--- |
 | [`fdbase/fdbase`](https://github.com/fdbase/fdbase) | Core single-binary Go server, Web OS, Studio, CLI, Ontology & Connector engines, and typed OSDKs |
 | [`fdbase/desktop`](https://github.com/fdbase/desktop) | Cross-platform desktop app (Electron thin shell + Rust edge local compute daemon) |
-| [`fdbase/mobile`](https://github.com/fdbase/mobile) | Native Android (Kotlin/Compose) & iOS (Swift 6/SwiftUI) mobile clients with Tone UI |
+| [`fdbase/ios`](https://github.com/fdbase/ios) | Pure-native iOS client (Swift 6 + SwiftUI) with native 14+9 L1 Tone IR |
+| [`fdbase/android`](https://github.com/fdbase/android) | Pure-native Android client (Kotlin 2 + Jetpack Compose) with native 14+9 L1 Tone IR |
 | [`fdbase/plugins`](https://github.com/fdbase/plugins) | Official cloud code plugins (IM channels, channel bundles, and enterprise KB connectors) |
 | [`fdbase/templates`](https://github.com/fdbase/templates) | Official zero-code industry fit-out templates and Tone UI themes |
 | [`fdbase/registry`](https://github.com/fdbase/registry) | Ed25519-signed extension, template, and theme registry index |
