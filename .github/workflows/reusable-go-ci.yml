@@ -1,0 +1,118 @@
+name: Reusable Go CI
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Directory containing go.mod"
+        required: false
+        type: string
+        default: "."
+      go-version:
+        description: "Explicit Go version (leave empty to read go-version-file)"
+        required: false
+        type: string
+        default: ""
+      go-version-file:
+        description: "Path to go.mod for Go version (defaults to <working-directory>/go.mod)"
+        required: false
+        type: string
+        default: ""
+      mode:
+        description: "Execution mode: auto (fast on PR, full -race on push/dispatch), fast, or full"
+        required: false
+        type: string
+        default: "auto"
+      test-packages:
+        description: "Space-separated Go package patterns to vet/test"
+        required: false
+        type: string
+        default: "./..."
+      test-parallel:
+        description: "Value for go test -p"
+        required: false
+        type: number
+        default: 4
+      run-vet:
+        description: "Run go vet before go test"
+        required: false
+        type: boolean
+        default: true
+      cache-key-files:
+        description: "Glob pattern passed to hashFiles() for unified Go cache key"
+        required: false
+        type: string
+        default: "**/go.sum"
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 12
+
+permissions:
+  contents: read
+
+jobs:
+  go-ci:
+    name: Go CI (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: ${{ inputs.go-version }}
+          go-version-file: ${{ inputs.go-version != '' && '' || (inputs.go-version-file != '' && inputs.go-version-file || format('{0}/go.mod', inputs.working-directory)) }}
+          cache: false
+
+      - name: Restore & Save unified Go cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.cache-key-files) }}-${{ github.sha }}
+          restore-keys: |
+            go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.cache-key-files) }}-
+            go-v3-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run Go vet & tests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_WORKDIR: ${{ inputs.working-directory }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_TEST_PACKAGES: ${{ inputs.test-packages }}
+          INPUT_TEST_PARALLEL: ${{ inputs.test-parallel }}
+          INPUT_RUN_VET: ${{ inputs.run-vet }}
+        run: |
+          set -euo pipefail
+          cd "${INPUT_WORKDIR}"
+
+          effective_mode="${INPUT_MODE}"
+          if [[ "${effective_mode}" == "auto" ]]; then
+            if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "pull_request_target" ]]; then
+              effective_mode="fast"
+            else
+              effective_mode="full"
+            fi
+          fi
+
+          if [[ "${effective_mode}" != "fast" && "${effective_mode}" != "full" ]]; then
+            echo "ERROR: unsupported mode '${effective_mode}' (expected auto, fast, or full)" >&2
+            exit 1
+          fi
+
+          read -r -a PKGS <<< "${INPUT_TEST_PACKAGES}"
+          echo "Go CI mode=${effective_mode} workdir=${INPUT_WORKDIR} parallel=${INPUT_TEST_PARALLEL} pkgs=${PKGS[*]}"
+
+          if [[ "${INPUT_RUN_VET}" == "true" ]]; then
+            go vet "${PKGS[@]}"
+          fi
+
+          if [[ "${effective_mode}" == "fast" ]]; then
+            go test -p "${INPUT_TEST_PARALLEL}" "${PKGS[@]}"
+          else
+            go test -p "${INPUT_TEST_PARALLEL}" -race -count=1 "${PKGS[@]}"
+          fi

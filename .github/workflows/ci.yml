@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Hygiene Self-Check
+    uses: ./.github/workflows/reusable-hygiene.yml
+
+  validate-reusables:
+    name: Validate Reusable Workflows & Docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Verify reusable workflow contracts & local Markdown links
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+          import yaml
+
+          errors: list[str] = []
+          root = Path(".")
+          reusables = sorted((root / ".github" / "workflows").glob("reusable-*.yml"))
+          if not reusables:
+              errors.append("No reusable-*.yml workflows found under .github/workflows/")
+
+          for wf in reusables:
+              doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+              triggers = doc.get("on") if "on" in doc else doc.get(True)
+              if not isinstance(triggers, dict) or "workflow_call" not in triggers:
+                  errors.append(f"{wf}: missing on.workflow_call trigger")
+              if "permissions" not in doc:
+                  errors.append(f"{wf}: missing top-level permissions")
+              jobs = doc.get("jobs") or {}
+              if not jobs:
+                  errors.append(f"{wf}: missing jobs")
+              for job_id, job in jobs.items():
+                  if "timeout-minutes" not in job:
+                      errors.append(f"{wf}: job '{job_id}' missing timeout-minutes")
+
+          # Check relative Markdown links in tracked .md files (outside code blocks).
+          link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
+          fence_re = re.compile(r"^\s*```")
+          for md in sorted(root.rglob("*.md")):
+              in_fence = False
+              for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), start=1):
+                  if fence_re.match(line):
+                      in_fence = not in_fence
+                      continue
+                  if in_fence:
+                      continue
+                  for m in link_re.finditer(line):
+                      target = m.group(1)
+                      if target.startswith(("http://", "https://", "mailto:", "#")):
+                          continue
+                      clean = target.split("#", 1)[0]
+                      if not clean:
+                          continue
+                      resolved = (md.parent / clean).resolve()
+                      if not resolved.exists():
+                          errors.append(f"{md}:{lineno}: broken relative link '{target}'")
+
+          if errors:
+              print("FAIL: reusable workflow / docs validation failed:", file=sys.stderr)
+              for err in errors:
+                  print(f"  - {err}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"PASS: validated {len(reusables)} reusable workflows and Markdown links")
+          PY
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - hygiene
+      - validate-reusables
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Aggregate required CI job outcomes
+        env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_VALIDATE: ${{ needs.validate-reusables.result }}
+        run: |
+          set -euo pipefail
+          echo "hygiene=${RES_HYGIENE} validate-reusables=${RES_VALIDATE}"
+          for pair in "hygiene:${RES_HYGIENE}" "validate-reusables:${RES_VALIDATE}"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            if [[ "${res}" != "success" && "${res}" != "skipped" ]]; then
+              echo "ERROR: required CI job '${name}' finished with status '${res}'" >&2
+              exit 1
+            fi
+          done
+          echo "PASS: all CI gates succeeded."

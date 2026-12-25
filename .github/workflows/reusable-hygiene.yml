@@ -1,0 +1,241 @@
+name: Reusable Hygiene Gate
+
+on:
+  workflow_call:
+    inputs:
+      check-yaml:
+        description: "Validate syntax of all tracked YAML files"
+        required: false
+        type: boolean
+        default: true
+      check-sha-pins:
+        description: "Require 40-char SHA pinning for third-party actions in .github/workflows/"
+        required: false
+        type: boolean
+        default: true
+      check-secrets:
+        description: "Reject plaintext private keys, high-confidence tokens, and tracked .env files"
+        required: false
+        type: boolean
+        default: true
+      check-local-paths:
+        description: "Reject workstation home paths in tracked text files"
+        required: false
+        type: boolean
+        default: true
+      forbid-self-hosted:
+        description: "Reject self-hosted or mac-mini runners in .github/workflows/"
+        required: false
+        type: boolean
+        default: true
+      yaml-ignore-regex:
+        description: "Optional regex for YAML paths skipped during strict YAML parsing"
+        required: false
+        type: string
+        default: ""
+      path-ignore-regex:
+        description: "Optional regex for paths skipped during content scanning"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Repo Hygiene & Security Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Run organization hygiene checks
+        env:
+          CHECK_YAML: ${{ inputs.check-yaml }}
+          CHECK_SHA_PINS: ${{ inputs.check-sha-pins }}
+          CHECK_SECRETS: ${{ inputs.check-secrets }}
+          CHECK_LOCAL_PATHS: ${{ inputs.check-local-paths }}
+          FORBID_SELF_HOSTED: ${{ inputs.forbid-self-hosted }}
+          YAML_IGNORE_REGEX: ${{ inputs.yaml-ignore-regex }}
+          PATH_IGNORE_REGEX: ${{ inputs.path-ignore-regex }}
+        run: |
+          set -euo pipefail
+          if [[ "${CHECK_YAML}" == "true" || "${CHECK_SHA_PINS}" == "true" || "${FORBID_SELF_HOSTED}" == "true" ]]; then
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          fi
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          def is_true(name: str) -> bool:
+              return os.environ.get(name, "true").strip().lower() == "true"
+
+          check_yaml = is_true("CHECK_YAML")
+          check_sha_pins = is_true("CHECK_SHA_PINS")
+          check_secrets = is_true("CHECK_SECRETS")
+          check_local_paths = is_true("CHECK_LOCAL_PATHS")
+          forbid_self_hosted = is_true("FORBID_SELF_HOSTED")
+          yaml_ignore_raw = os.environ.get("YAML_IGNORE_REGEX", "").strip()
+          path_ignore_raw = os.environ.get("PATH_IGNORE_REGEX", "").strip()
+          yaml_ignore_re = re.compile(yaml_ignore_raw) if yaml_ignore_raw else None
+          path_ignore_re = re.compile(path_ignore_raw) if path_ignore_raw else None
+
+          # Build patterns dynamically so this workflow file never triggers itself.
+          LOCAL_PATH_RE = re.compile(
+              r"(?:"
+              + r"/Users" + r"/[A-Za-z0-9._-]{2,}/"
+              + r"|(?<![A-Za-z0-9_])"
+              + r"C:\\Users" + r"\\[A-Za-z0-9._-]{2,}\\"
+              + r")"
+          )
+          PRIVATE_KEY_RE = re.compile(
+              r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+          )
+          SECRET_TOKEN_RE = re.compile(
+              r"\b(?:"
+              + r"ghp" + r"_[A-Za-z0-9]{20,}"
+              + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
+              + r"|" + r"gho" + r"_[A-Za-z0-9]{20,}"
+              + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+              + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
+              + r"|" + r"sk" + r"-(?!ant-xxx|proj-xxx|live-xxx|test-xxx|placeholder)[A-Za-z0-9]{28,}"
+              + r")\b"
+          )
+          SHA_PIN_RE = re.compile(
+              r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$"
+          )
+          ORG_REUSABLE_RE = re.compile(
+              r"^fdbase/\.github/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@(?:main|[0-9a-f]{40})$"
+          )
+          ALLOWED_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist", ".ci")
+          BINARY_SUFFIXES = {
+              ".png", ".icns", ".ico", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
+              ".woff", ".woff2", ".ttf", ".otf", ".zip", ".gz", ".tar", ".tgz",
+              ".dmg", ".exe", ".dll", ".so", ".dylib", ".wasm", ".bin", ".pdf",
+              ".jar", ".keystore", ".jks", ".p12", ".mobileprovision",
+          }
+
+          tracked = [
+              p for p in subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
+              if p
+          ]
+
+          errors: list[str] = []
+          scanned_text = 0
+          yaml_checked = 0
+          uses_checked = 0
+
+          if check_yaml or check_sha_pins or forbid_self_hosted:
+              import yaml  # type: ignore
+
+          for rel in tracked:
+              path = Path(rel)
+              if not path.is_file():
+                  continue
+
+              base = path.name
+              if check_secrets and (base == ".env" or base.startswith(".env.")):
+                  if not base.endswith(ALLOWED_ENV_SUFFIXES):
+                      errors.append(f"secret-file: tracked env file is forbidden: {rel}")
+
+              if path_ignore_re and path_ignore_re.search(rel):
+                  continue
+
+              suffix = path.suffix.lower()
+              if suffix in BINARY_SUFFIXES:
+                  continue
+
+              raw = path.read_bytes()
+              if b"\x00" in raw[:8192]:
+                  continue
+
+              try:
+                  text = raw.decode("utf-8")
+              except UnicodeDecodeError:
+                  continue
+
+              scanned_text += 1
+
+              if check_local_paths or check_secrets:
+                  for lineno, line in enumerate(text.splitlines(), start=1):
+                      if check_local_paths and LOCAL_PATH_RE.search(line):
+                          errors.append(f"local-path: {rel}:{lineno} contains a workstation home path")
+                      if check_secrets and PRIVATE_KEY_RE.search(line):
+                          errors.append(f"private-key: {rel}:{lineno} contains a private key header")
+                      if check_secrets and SECRET_TOKEN_RE.search(line):
+                          errors.append(f"secret-token: {rel}:{lineno} matches a high-confidence token pattern")
+
+              if check_yaml and suffix in (".yml", ".yaml"):
+                  if yaml_ignore_re and yaml_ignore_re.search(rel):
+                      continue
+                  # Skip Helm Go-template YAML files automatically.
+                  if "/templates/" in f"/{rel}" and "{{" in text:
+                      continue
+                  try:
+                      list(yaml.safe_load_all(text))
+                      yaml_checked += 1
+                  except Exception as exc:
+                      errors.append(f"yaml-syntax: {rel}: {exc}")
+
+              is_workflow = rel.startswith(".github/workflows/") and suffix in (".yml", ".yaml")
+              if is_workflow and (check_sha_pins or forbid_self_hosted):
+                  try:
+                      doc = yaml.safe_load(text) or {}
+                  except Exception:
+                      continue
+                  if not isinstance(doc, dict):
+                      continue
+                  jobs = doc.get("jobs") or {}
+                  if not isinstance(jobs, dict):
+                      continue
+
+                  for job_id, job in jobs.items():
+                      if not isinstance(job, dict):
+                          continue
+
+                      if forbid_self_hosted and "runs-on" in job:
+                          runs_on = job["runs-on"]
+                          labels = runs_on if isinstance(runs_on, list) else [runs_on]
+                          for label in labels:
+                              if isinstance(label, str) and re.search(r"self-hosted|mac-mini", label, re.IGNORECASE):
+                                  errors.append(
+                                      f"forbidden-runner: {rel} job '{job_id}' uses '{label}' (cloud runners only per DECISIONS #23)"
+                                  )
+
+                      if check_sha_pins:
+                          refs: list[tuple[str, str]] = []
+                          if isinstance(job.get("uses"), str):
+                              refs.append((f"job '{job_id}'", job["uses"].strip()))
+                          for idx, step in enumerate(job.get("steps") or [], start=1):
+                              if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                                  refs.append((f"job '{job_id}' step {idx}", step["uses"].strip()))
+
+                          for loc, ref in refs:
+                              uses_checked += 1
+                              if ref.startswith("./"):
+                                  continue
+                              if ORG_REUSABLE_RE.match(ref):
+                                  continue
+                              if SHA_PIN_RE.match(ref):
+                                  continue
+                              errors.append(
+                                  f"unpinned-action: {rel} {loc} uses '{ref}' (must pin to 40-char commit SHA)"
+                              )
+
+          if errors:
+              print("FAIL: organization hygiene gate failed:", file=sys.stderr)
+              for err in errors:
+                  print(f"  - {err}", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"PASS: hygiene gate succeeded "
+              f"(text_files={scanned_text}, yaml_files={yaml_checked}, action_refs={uses_checked})"
+          )
+          PY

@@ -1,0 +1,447 @@
+# FDBase Organization CI/CD Standard (DECISIONS #23)
+
+> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下全部现有与未来仓库（`fdbase`、`desktop`、`mobile`、`plugins`、`templates`、`registry`、`site` 及新增扩展/工具仓）。
+>
+> **English Summary**: Every repository under `github.com/fdbase` follows one ultra-fast, deterministic, zero-AI-review, 100% GitHub-hosted CI/CD baseline. All always-on cloud AI review gates and Mac mini self-hosted runners are permanently retired.
+
+---
+
+## 1. 六条铁律 / Six Non-Negotiable Rules
+
+| # | 规则 / Rule | 说明 / Standard |
+| :--- | :--- | :--- |
+| **1** | **零常驻 AI Review 闸门**<br>Zero always-on AI review | 永久下线 `ai-audit.yml` 与 Ruleset 必过项 `AI Independent Audit`；高危安全审计按需/发版前人工触发。所有合并前卡点 100% 依赖确定性编译、单测、Schema/OpenAPI/Conformance 与卫生检查。 |
+| **2** | **纯云端官方 Runner**<br>Pure GitHub-hosted runners | 永久退役全部自托管 Mac mini Runner。默认一律使用 `ubuntu-latest`；仅 Apple/Xcode 原生编译与签名场景使用 `macos-latest`。严禁在任何工作流中出现 `self-hosted` 标签。 |
+| **3** | **严格路径过滤（PR + Push）**<br>Strict path filtering | 多模块仓库通过轻量 `plan` Job 按改动路径计算受影响模块：PR 比较 `base.sha...HEAD`，`push` 到 `main` 在 `github.event.before` 有效时同样按 `before...HEAD` 差量过滤（`workflow_dispatch` 或根配置/工作流改动回退全量）。改文档/前端绝不触发后端或 Xcode 构建。 |
+| **4** | **PR 极速快道 vs `main` 全量慢道**<br>Fast PR lane vs Full `main` lane | PR 跑确定性快速单测（Go 跳过 `-race` 税、Rust 用 debug 编译、单 Runner 零排队，目标 30–70s）；`main` 合入与发版跑全量 `-race -count=1`、E2E 与多架构/Release 构建。 |
+| **5** | **仅 Lockfile 变更预热缓存**<br>Lockfile-only cache warm | `cache-warm.yml` 仅在 lockfile（`go.sum`、`pnpm-lock.yaml`、`Cargo.lock` 等）或自身变更合入 `main` 时触发，外加每周定时（`cron: "0 4 * * 1"`）与 `workflow_dispatch`，严禁每次 push 重复预热。 |
+| **6** | **40 位 SHA 锁定 + 单一 `CI Gate`**<br>SHA-pinned actions & `CI Gate` | 全部第三方 Action 必须锁定 40 位 commit SHA（附 `# vX` 注释）；每个主 CI 工作流末尾聚合单一稳定 Job `name: CI Gate`（`if: always()`），供分支 Ruleset 统一绑定；所有 Job 必须配置 `timeout-minutes` 与最小 `permissions`。 |
+
+---
+
+## 2. 组织级 Reusable Workflows（3 行即用 / 3-Line Quick Call）
+
+所有现存与新建仓库可直接调用 `fdbase/.github` 提供的可复用工作流（支持 `@main` 自动跟随组织基线，或锁定 `@<40-char-sha>` 实现最严格防篡改）：
+
+### 2.1 仓库卫生与安全门禁 (`reusable-hygiene.yml`)
+
+检查零泄露凭据/私钥、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 YAML 语法、40 位 Action SHA 锁定及零 `self-hosted` Runner：
+
+```yaml
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+```
+
+可选参数：`check-yaml`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`（均为 boolean，默认 `true`），以及 `yaml-ignore-regex`、`path-ignore-regex`。
+
+### 2.2 Go 快慢双轨 CI (`reusable-go-ci.yml`)
+
+自动在 PR 跑 `go test -p 4`（快道）、在 `main` / `workflow_dispatch` 跑 `go test -p 4 -race -count=1`（全量），内置统一 `~/go/pkg/mod` + `~/.cache/go-build` 缓存：
+
+```yaml
+jobs:
+  go:
+    uses: fdbase/.github/.github/workflows/reusable-go-ci.yml@main
+    with:
+      working-directory: "."
+      mode: "auto" # auto | fast | full
+```
+
+可选参数：`go-version`、`go-version-file`、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
+
+### 2.3 Node 22 + pnpm 12 CI (`reusable-pnpm-ci.yml`)
+
+使用 `pnpm install --frozen-lockfile --prefer-offline`，并行执行 `check-command` 与 `test-command`，再执行 `build-command`：
+
+```yaml
+jobs:
+  web:
+    uses: fdbase/.github/.github/workflows/reusable-pnpm-ci.yml@main
+    with:
+      working-directory: "."
+      check-command: "pnpm run typecheck"
+      test-command: "pnpm test"
+      build-command: "pnpm run build"
+```
+
+可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`）、`lockfile-path`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
+
+---
+
+## 3. 组织已验证 Action SHA 速查表 / Approved Action SHAs
+
+| Action | 40-char Commit SHA | Tag |
+| :--- | :--- | :--- |
+| `actions/checkout` | `actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803` | `# v6` |
+| `actions/cache` | `actions/cache@caa296126883cff596d87d8935842f9db880ef25` | `# v5` |
+| `actions/setup-go` | `actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16` | `# v6` |
+| `actions/setup-node` | `actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38` | `# v6` |
+| `pnpm/action-setup` | `pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1` | `# v4` |
+| `actions/setup-python` | `actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` | `# v7.1.0` |
+| `dtolnay/rust-toolchain` | `dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1` | `# stable` |
+| `Swatinem/rust-cache` | `Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0` | `# v2.9.3` |
+| `actions/setup-java` | `actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961` | `# v4` |
+| `gradle/actions/setup-gradle` | `gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` | `# v4` |
+
+---
+
+## 4. 新仓开箱即用模板 / Quick-Start Copy-Paste Templates
+
+### 4.1 Go Repository (`.github/workflows/ci.yml`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+
+  go:
+    uses: fdbase/.github/.github/workflows/reusable-go-ci.yml@main
+    with:
+      working-directory: "."
+      mode: "auto"
+
+  ci-gate:
+    name: CI Gate
+    needs: [hygiene, go]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify gates
+        env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_GO: ${{ needs.go.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_HYGIENE}" "${RES_GO}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
+### 4.2 Node / pnpm Repository (`.github/workflows/ci.yml`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+
+  pnpm:
+    uses: fdbase/.github/.github/workflows/reusable-pnpm-ci.yml@main
+    with:
+      working-directory: "."
+      check-command: "pnpm run typecheck"
+      test-command: "pnpm test"
+      build-command: "pnpm run build"
+
+  ci-gate:
+    name: CI Gate
+    needs: [hygiene, pnpm]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify gates
+        env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_PNPM: ${{ needs.pnpm.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_HYGIENE}" "${RES_PNPM}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
+### 4.3 Python Repository (`.github/workflows/ci.yml`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+
+  python:
+    name: Python Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - run: |
+          set -euo pipefail
+          if [[ -f requirements.txt ]]; then pip install -r requirements.txt; fi
+          python3 -m unittest discover -s tests -v
+
+  ci-gate:
+    name: CI Gate
+    needs: [hygiene, python]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_PY: ${{ needs.python.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_HYGIENE}" "${RES_PY}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
+### 4.4 Rust Repository (`.github/workflows/ci.yml`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+
+  rust:
+    name: Rust Check & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Format, Clippy & Test (PR debug / main release)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
+            cargo build --workspace --release
+          fi
+
+  ci-gate:
+    name: CI Gate
+    needs: [hygiene, rust]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_RUST: ${{ needs.rust.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_HYGIENE}" "${RES_RUST}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
+### 4.5 Mobile Repository (Android + iOS Path-Filtered Pattern)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan Affected Platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.plan.outputs.android }}
+      ios: ${{ steps.plan.outputs.ios }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "android=true" >> "${GITHUB_OUTPUT}"
+            echo "ios=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          base="${PR_BASE:-${PUSH_BEFORE}}"
+          if [[ -z "${base}" || "${base}" =~ ^0+$ ]] || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "android=true" >> "${GITHUB_OUTPUT}"
+            echo "ios=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${base}...HEAD")"
+          android=false; ios=false
+          if echo "${changed}" | grep -qE '^(android/|shared/|\.github/workflows/ci\.yml$)'; then android=true; fi
+          if echo "${changed}" | grep -qE '^(ios/|shared/|\.github/workflows/ci\.yml$)'; then ios=true; fi
+          echo "android=${android}" >> "${GITHUB_OUTPUT}"
+          echo "ios=${ios}" >> "${GITHUB_OUTPUT}"
+
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+
+  android:
+    needs: [plan]
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v4
+      - run: ./gradlew --build-cache --parallel check
+        working-directory: android
+
+  ios:
+    needs: [plan]
+    if: needs.plan.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ios/.build
+            ios/.derived-data
+            ~/Library/Caches/org.swift.swiftpm
+          key: ios-spm-${{ runner.os }}-${{ hashFiles('ios/Package.resolved', 'ios/Package.swift') }}
+          restore-keys: |
+            ios-spm-${{ runner.os }}-
+      - run: swift test
+        working-directory: ios
+
+  ci-gate:
+    name: CI Gate
+    needs: [plan, hygiene, android, ios]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_PLAN: ${{ needs.plan.result }}
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_ANDROID: ${{ needs.android.result }}
+          RES_IOS: ${{ needs.ios.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_PLAN}" "${RES_HYGIENE}" "${RES_ANDROID}" "${RES_IOS}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
+### 4.6 Lockfile-Only Cache Warm (`.github/workflows/cache-warm.yml`)
+
+```yaml
+name: Cache Warm
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/go.sum"
+      - "**/pnpm-lock.yaml"
+      - "**/Cargo.lock"
+      - ".github/workflows/cache-warm.yml"
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: cache-warm-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+```
+
+---
+
+## 5. 分支保护推荐配置 / Recommended Branch Ruleset
+
+在仓库 `Settings → Rules → Rulesets` 为 `main` 启用最小确定性保护：
+- 禁止删除 `main` (`deletion`)、禁止强推 (`non_fast_forward`)
+- Required status checks：仅绑定 **`CI Gate`**（严禁绑定 `AI Independent Audit` 或内部细粒度 Job 名）

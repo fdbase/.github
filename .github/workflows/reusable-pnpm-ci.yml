@@ -1,0 +1,125 @@
+name: Reusable pnpm CI
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Directory containing package.json and pnpm-lock.yaml"
+        required: false
+        type: string
+        default: "."
+      node-version:
+        description: "Node.js version"
+        required: false
+        type: string
+        default: "22"
+      pnpm-version:
+        description: "pnpm version"
+        required: false
+        type: string
+        default: "12"
+      lockfile-path:
+        description: "Path to pnpm-lock.yaml (defaults to <working-directory>/pnpm-lock.yaml)"
+        required: false
+        type: string
+        default: ""
+      check-command:
+        description: "Typecheck / lint command run in parallel with test-command (empty to skip)"
+        required: false
+        type: string
+        default: "pnpm run check"
+      test-command:
+        description: "Unit test command run in parallel with check-command (empty to skip)"
+        required: false
+        type: string
+        default: "pnpm test"
+      build-command:
+        description: "Build command run after check & test pass (empty to skip)"
+        required: false
+        type: string
+        default: "pnpm run build"
+      node-options:
+        description: "NODE_OPTIONS value"
+        required: false
+        type: string
+        default: "--max-old-space-size=2048"
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  pnpm-ci:
+    name: Node ${{ inputs.node-version }} / pnpm ${{ inputs.pnpm-version }} CI
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    env:
+      NODE_OPTIONS: ${{ inputs.node-options }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          version: ${{ inputs.pnpm-version }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: pnpm
+          cache-dependency-path: ${{ inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory) }}
+
+      - name: Install dependencies (frozen, prefer-offline)
+        env:
+          INPUT_WORKDIR: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          cd "${INPUT_WORKDIR}"
+          pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Parallel check & test, then build
+        env:
+          INPUT_WORKDIR: ${{ inputs.working-directory }}
+          CHECK_CMD: ${{ inputs.check-command }}
+          TEST_CMD: ${{ inputs.test-command }}
+          BUILD_CMD: ${{ inputs.build-command }}
+        run: |
+          set -euo pipefail
+          cd "${INPUT_WORKDIR}"
+
+          if [[ -n "${CHECK_CMD}" && -n "${TEST_CMD}" ]]; then
+            log_dir="$(mktemp -d)"
+            trap 'rm -rf "${log_dir}"' EXIT
+
+            bash -euo pipefail -c "${CHECK_CMD}" >"${log_dir}/check.log" 2>&1 &
+            pid_check=$!
+            bash -euo pipefail -c "${TEST_CMD}" >"${log_dir}/test.log" 2>&1 &
+            pid_test=$!
+
+            fail=0
+            if ! wait "${pid_check}"; then fail=1; echo "::error::check-command failed"; fi
+            echo "=== ${CHECK_CMD} ==="
+            cat "${log_dir}/check.log"
+
+            if ! wait "${pid_test}"; then fail=1; echo "::error::test-command failed"; fi
+            echo "=== ${TEST_CMD} ==="
+            cat "${log_dir}/test.log"
+
+            if (( fail != 0 )); then exit "${fail}"; fi
+          elif [[ -n "${CHECK_CMD}" ]]; then
+            echo "=== ${CHECK_CMD} ==="
+            bash -euo pipefail -c "${CHECK_CMD}"
+          elif [[ -n "${TEST_CMD}" ]]; then
+            echo "=== ${TEST_CMD} ==="
+            bash -euo pipefail -c "${TEST_CMD}"
+          fi
+
+          if [[ -n "${BUILD_CMD}" ]]; then
+            echo "=== ${BUILD_CMD} ==="
+            bash -euo pipefail -c "${BUILD_CMD}"
+          fi
