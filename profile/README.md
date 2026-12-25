@@ -12,11 +12,21 @@
 
 <p>
   <a href="https://fdbase.com"><strong>Website</strong></a> &middot;
+  <a href="https://box.fdbase.com"><strong>Live Demo</strong></a> &middot;
   <a href="https://learn.fdbase.com"><strong>Learn</strong></a> &middot;
   <a href="https://x.com/realchendahuang"><strong>X (@realchendahuang)</strong></a> &middot;
-  <a href="mailto:hello@fdbase.com"><strong>hello@fdbase.com</strong></a> &middot;
-  <a href="https://github.com/fdbase/.github/blob/main/CI_CD_STANDARD.md"><strong>CI/CD Standard</strong></a>
+  <a href="https://github.com/fdbase/fdbase/discussions"><strong>Discussions</strong></a>
 </p>
+
+<br />
+
+<a href="https://box.fdbase.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://fdbase.com/screenshots/hub-ai-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="https://fdbase.com/screenshots/hub-ai-light.webp">
+    <img alt="FDBase — Open Enterprise Ontology, Studio & Governed AI Action Foundation" src="https://fdbase.com/screenshots/hub-ai-light.webp" width="100%">
+  </picture>
+</a>
 
 </div>
 
@@ -28,6 +38,20 @@
 - **One Declarative Ontology, Five Surfaces**: Define `ObjectType`, `LinkType`, `Interface`, dynamic OSP/PSP security policies, and Kinetic `ActionType` once in `ontology.yaml` to power REST APIs, Streamable HTTP MCP tools for AI agents, zero-dependency typed OSDKs (TypeScript / Python / Go), declarative operational views, and sandboxed `fdbase eval` regression suites.
 - **Unbypassable L1 Zero-Trust Security Microkernel**: Auth/RBAC/OIDC (`Principal.Attrs` ABAC), row-level OSP filters, field-level PSP masking, Dual-UID process isolation (`10001`/`10002`), SSRF egress firewall, Vault secret custody, persistent HITL approval gates, immutable Audit Ledger, and Ed25519-signed updates.
 - **Zero-Fork Turnkey Fit-Out (`.fdbpkg`)**: Ship vertical industry solutions as cryptographically signed bundles with an isolated L5 Tenant Overlay — upgradeable and rollback-safe without ever forking the core server.
+
+## Quick Start
+
+Launch FDBase locally via Docker Compose in one minute:
+
+```bash
+git clone https://github.com/fdbase/fdbase.git && cd fdbase
+cp .env.example .env
+make docker-up
+```
+
+Open **`http://localhost:8080`** to explore the Zero-API-Key `/setup` interactive sandbox, or try the hosted **[Live Demo (`box.fdbase.com`)](https://box.fdbase.com)** right away.
+
+> If FDBase helps your team, star **[`fdbase/fdbase`](https://github.com/fdbase/fdbase)** on GitHub and follow **[@realchendahuang](https://x.com/realchendahuang)** on X for release notes and engineering updates.
 
 ## 7-Repository Architecture
 
@@ -44,8 +68,10 @@
 ## Links & Community
 
 - **Website & Directory**: [fdbase.com](https://fdbase.com)
+- **Live Demo**: [box.fdbase.com](https://box.fdbase.com)
 - **FDE Courses & Guides**: [learn.fdbase.com](https://learn.fdbase.com)
+- **Community Discussions**: [github.com/fdbase/fdbase/discussions](https://github.com/fdbase/fdbase/discussions)
 - **Follow on X**: [@realchendahuang](https://x.com/realchendahuang)
 - **General Contact**: [hello@fdbase.com](mailto:hello@fdbase.com)
 - **Security Reporting**: [SECURITY.md](https://github.com/fdbase/.github/blob/main/SECURITY.md) · [security@fdbase.com](mailto:security@fdbase.com)
-- **Engineering & Governance**: [CI_CD_STANDARD.md](https://github.com/fdbase/.github/blob/main/CI_CD_STANDARD.md) · [CONTRIBUTING.md](https://github.com/fdbase/.github/blob/main/CONTRIBUTING.md) · [SUPPORT.md](https://github.com/fdbase/.github/blob/main/SUPPORT.md) · [CODE_OF_CONDUCT.md](https://github.com/fdbase/.github/blob/main/CODE_OF_CONDUCT.md)
+- **Engineering & Governance**: [CI/CD Standard (`CI_CD_STANDARD.md`)](https://github.com/fdbase/.github/blob/main/CI_CD_STANDARD.md) · [CONTRIBUTING.md](https://github.com/fdbase/.github/blob/main/CONTRIBUTING.md) · [SUPPORT.md](https://github.com/fdbase/.github/blob/main/SUPPORT.md) · [CODE_OF_CONDUCT.md](https://github.com/fdbase/.github/blob/main/CODE_OF_CONDUCT.md)
