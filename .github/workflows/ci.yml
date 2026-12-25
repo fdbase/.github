@@ -56,18 +56,58 @@ jobs:
                   if "timeout-minutes" not in job:
                       errors.append(f"{wf}: job '{job_id}' missing timeout-minutes")
 
-          # Validate required org community health files and YAML Issue Templates.
+          # Validate required org community health files, FUNDING.yml, and YAML Issue Templates.
           required_health_files = [
               "SECURITY.md",
               "CONTRIBUTING.md",
               "CODE_OF_CONDUCT.md",
               "SUPPORT.md",
+              "FUNDING.yml",
               ".github/PULL_REQUEST_TEMPLATE.md",
               ".github/ISSUE_TEMPLATE/config.yml",
           ]
           for rel in required_health_files:
               if not (root / rel).is_file():
                   errors.append(f"missing required org community health file: {rel}")
+
+          funding_path = root / "FUNDING.yml"
+          if funding_path.is_file():
+              valid_funding_keys = {
+                  "github",
+                  "patreon",
+                  "open_collective",
+                  "ko_fi",
+                  "tidelift",
+                  "community_bridge",
+                  "liberapay",
+                  "issuehunt",
+                  "lfx_crowdfunding",
+                  "polar",
+                  "buy_me_a_coffee",
+                  "thanks_dev",
+                  "custom",
+              }
+              try:
+                  funding_doc = yaml.safe_load(funding_path.read_text(encoding="utf-8"))
+              except Exception as exc:
+                  errors.append(f"FUNDING.yml: invalid YAML syntax: {exc}")
+                  funding_doc = None
+              if funding_doc is not None:
+                  if not isinstance(funding_doc, dict) or not funding_doc:
+                      errors.append("FUNDING.yml: YAML root must be a non-empty mapping")
+                  else:
+                      unknown_keys = sorted(set(funding_doc.keys()) - valid_funding_keys)
+                      if unknown_keys:
+                          errors.append(f"FUNDING.yml: unsupported keys: {', '.join(unknown_keys)}")
+                      if "custom" in funding_doc:
+                          custom_val = funding_doc["custom"]
+                          custom_urls = [custom_val] if isinstance(custom_val, str) else custom_val
+                          if not isinstance(custom_urls, list) or not (1 <= len(custom_urls) <= 4):
+                              errors.append("FUNDING.yml: 'custom' must be a URL string or a list of 1..4 URLs")
+                          else:
+                              for idx, url in enumerate(custom_urls, start=1):
+                                  if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                                      errors.append(f"FUNDING.yml: custom[{idx}] must be a valid http(s) URL")
 
           valid_form_types = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
           issue_templates = sorted((root / ".github" / "ISSUE_TEMPLATE").glob("*.y*ml"))
@@ -143,7 +183,7 @@ jobs:
 
           print(
               f"PASS: validated {len(reusables)} reusable workflows, "
-              f"{len(issue_templates)} issue templates, and {md_count} Markdown files"
+              f"FUNDING.yml, {len(issue_templates)} issue templates, and {md_count} Markdown files"
           )
           PY
 
