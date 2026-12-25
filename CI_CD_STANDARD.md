@@ -67,9 +67,9 @@ jobs:
 
 可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`）、`lockfile-path`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
 
-### 2.4 行业精装样板间 CI 与发版流水线 (`reusable-fitout-ci.yml`)
+### 2.4 商业行业精装样板房 CI 与发版流水线 (`reusable-fitout-ci.yml`)
 
-面向所有 `fdbase/fitout-*` Layer 4 行业样板间仓库的一站式确定性验房、双打包防篡改与发版流水线（详见 [第 5 章](#5-fit-out-行业样板间仓库fdbasefitout-标准-ci-接入规范)）：
+面向所有 `fdbase/fitout-*` **闭源商业私有仓（Private · All Rights Reserved）** 的一站式确定性验房、双打包防篡改与签名 `.fdbpkg` 发版流水线（对外仅通过官网 `fdbase.com` 展示实机效果，向付费客户与授权 FDE 交付签名 `.fdbpkg`；详见 [第 5 章](#5-fit-out-行业样板间仓库fdbasefitout-标准-ci-接入规范)）：
 
 ```yaml
 jobs:
@@ -465,11 +465,13 @@ permissions:
 
 ## 5. Fit-Out 行业样板间仓库（`fdbase/fitout-*`）标准 CI 接入规范
 
-所有 `fdbase/fitout-*` Layer 4 行业精装样板间仓库必须零 Fork、零重编译 `fdbased`，统一通过组织级可复用工作流 `reusable-fitout-ci.yml` 执行三段确定性门禁与发版：
+> **商业仓库属性（Private · All Rights Reserved）**：所有 `fdbase/fitout-*` Layer 4 行业精装样板房仓库均为 **闭源商业私有仓（Private，严禁设为 Public）**；对外仅通过官网 [`fdbase.com`](https://fdbase.com) 展示实机效果与预约演示，向付费客户及授权 FDE 交付离线可验签的签名 `.fdbpkg` 精装包。
 
-1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 从 `fdbase/fdbase`（`core_ref`）构建 `fdbase-conformance` 与 `fdbase` CLI → 依次执行 `fdbase-conformance manifest fdbase-extension.json`、`fdbase-conformance ontology ontology.yaml`（存在时）、`fdbase-conformance fitout .`（**强制 `PASS Gold`**），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时执行 `fdbase eval run`。
+所有 `fdbase/fitout-*` 仓库必须零 Fork、零重编译 `fdbased`，统一调用同组织公开仓 `fdbase/.github` 提供的可复用工作流 `reusable-fitout-ci.yml` 执行三段确定性门禁与私有发版（完全兼容 Private 私有仓权限与 `PROPRIETARY`/`UNLICENSED` 商业许可证清单）：
+
+1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 兼容 `PROPRIETARY`/`UNLICENSED` 商业 `license` 校验 → 匿名浅拉取公开仓 `fdbase/fdbase`（`core_ref`，避免 Private 仓 `GITHUB_TOKEN` 跨仓 403）编译 `fdbase-conformance` 与 `fdbase` CLI → 依次执行 `fdbase-conformance manifest fdbase-extension.json`、`fdbase-conformance ontology ontology.yaml`（存在时）、`fdbase-conformance fitout .`（**强制 `PASS Gold`**），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时执行 `fdbase eval run`。
 2. **`deterministic-pack-verify`**：使用隔离临时 Ed25519 密钥对两次打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase fitout verify --require-signature` 与包级 Gold 验房通过 → 翻转 1 字节验证 **硬拒绝**。
-3. **`release-bundle`**（仅 `refs/tags/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式 `<slug>-<ver>.fdbpkg` 并校验签名与 `SHA256SUMS.txt`，上传 Workflow Artifact 并在 `v*` Tag 上自动发布 GitHub Release。
+3. **`release-bundle`**（仅 `refs/tags/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式商业交付包 `<slug>-<ver>.fdbpkg` 并校验签名与 `SHA256SUMS.txt`，上传私有 Workflow Artifact 并在 `v*` Tag 上自动发布私有 GitHub Release（仅限组织内部/授权 FDE 下载交付，严禁公开传播）。
 
 ### 5.1 10 行标准调用示例（`.github/workflows/ci-release.yml`）
 

@@ -232,10 +232,14 @@ jobs:
           version = str(fitout_doc.get("version", "")).strip()
           ext_slug = str(ext_doc.get("slug", "")).strip()
           ext_version = str(ext_doc.get("version", "")).strip()
+          ext_license = str(ext_doc.get("license", "")).strip()
           expected_slug = os.environ.get("INPUT_FITOUT_SLUG", "").strip()
 
           if not slug or not version:
               print("ERROR: fitout.json must define non-empty 'slug' and 'version'", file=sys.stderr)
+              sys.exit(1)
+          if not ext_license:
+              print("ERROR: fdbase-extension.json must define non-empty 'license' (e.g. PROPRIETARY or UNLICENSED)", file=sys.stderr)
               sys.exit(1)
           if slug != ext_slug:
               print(f"ERROR: slug mismatch: fitout.json={slug!r} vs fdbase-extension.json={ext_slug!r}", file=sys.stderr)
@@ -252,16 +256,22 @@ jobs:
               f.write(f"slug={slug}\n")
               f.write(f"version={version}\n")
 
-          print(f"PASS: resolved Fit-Out metadata slug={slug} version={version}")
+          print(f"PASS: resolved Fit-Out metadata slug={slug} version={version} license={ext_license}")
           PY
 
-      - name: Checkout fdbase/fdbase core
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: fdbase/fdbase
-          ref: ${{ inputs.core_ref }}
-          path: core
-          fetch-depth: 1
+      - name: Checkout public fdbase/fdbase core (anonymous, Private-repo safe)
+        env:
+          CORE_REF: ${{ inputs.core_ref }}
+        run: |
+          set -euo pipefail
+          # Anonymous shallow fetch avoids cross-repo GITHUB_TOKEN 403/404 when called from Private fdbase/fitout-* repos.
+          rm -rf core
+          mkdir -p core
+          git -C core init -q
+          git -C core remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C core -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C core checkout -q FETCH_HEAD
+          echo "Checked out fdbase/fdbase@${CORE_REF} ($(git -C core rev-parse --short HEAD))"
 
       - name: Setup Go
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
@@ -585,6 +595,7 @@ jobs:
             echo "- **Archive**: \`${pkg_name}\`"
             echo "- **SHA-256**: \`${pkg_sha}\`"
             echo "- **Signature**: ${sign_mode}"
+            echo "- **Distribution**: Private commercial Fit-Out artifact — deliver signed \`.fdbpkg\` + \`SHA256SUMS.txt\` only to licensed customers / authorized FDEs."
           } >> "${GITHUB_STEP_SUMMARY}"
           ls -lh "${release_dir}/"
 
