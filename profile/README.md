@@ -1,8 +1,51 @@
-# FDBase
+<div align="center">
 
-**Open-source AI-native collaborative workspace and knowledge OS.**
+<a href="https://fdbase.com">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fdbase/fdbase/main/brand/fdbase-wordmark-en-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/fdbase/fdbase/main/brand/fdbase-wordmark-en-light.svg">
+    <img alt="FDBase" src="https://raw.githubusercontent.com/fdbase/fdbase/main/brand/fdbase-wordmark-en-light.svg" height="56">
+  </picture>
+</a>
 
-- Core server, Web OS & protocol SDKs: [fdbase/fdbase](https://github.com/fdbase/fdbase)
-- Official website & extension directory: [fdbase.com](https://fdbase.com)
-- Ecosystem repositories: [desktop](https://github.com/fdbase/desktop) · [mobile](https://github.com/fdbase/mobile) · [plugins](https://github.com/fdbase/plugins) · [templates](https://github.com/fdbase/templates) · [registry](https://github.com/fdbase/registry) · [site](https://github.com/fdbase/site)
-- Organization CI/CD baseline: [CI_CD_STANDARD.md](https://github.com/fdbase/.github/blob/main/CI_CD_STANDARD.md)
+### Open Enterprise Ontology · Ultra-Thin Zero-Trust Security Microkernel · Turnkey Fit-Out (`.fdbpkg`)
+
+<p>
+  <a href="https://fdbase.com"><strong>Website</strong></a> &middot;
+  <a href="https://learn.fdbase.com"><strong>Learn</strong></a> &middot;
+  <a href="https://x.com/realchendahuang"><strong>X (@realchendahuang)</strong></a> &middot;
+  <a href="mailto:hello@fdbase.com"><strong>hello@fdbase.com</strong></a> &middot;
+  <a href="https://github.com/fdbase/.github/blob/main/CI_CD_STANDARD.md"><strong>CI/CD Standard</strong></a>
+</p>
+
+</div>
+
+---
+
+**FDBase** is a self-hosted, 100% **Apache-2.0** open-source Enterprise Data & Action Foundation built for Forward Deployed Engineering (FDE) teams and governed AI operations.
+
+- **Minimal Sovereign Stack**: Runs on a **single static Go binary + PostgreSQL 17 + standard S3** in **512 MB RAM** — zero proprietary databases, zero cluster bloat, zero vendor lock-in, and 100% free white-labeling.
+- **One Declarative Ontology, Five Surfaces**: Define `ObjectType`, `LinkType`, `Interface`, dynamic OSP/PSP security policies, and Kinetic `ActionType` once in `ontology.yaml` to power REST APIs, Streamable HTTP MCP tools for AI agents, zero-dependency typed OSDKs (TypeScript / Python / Go), declarative operational views, and sandboxed `fdbase eval` regression suites.
+- **Unbypassable L1 Zero-Trust Security Microkernel**: Auth/RBAC/OIDC (`Principal.Attrs` ABAC), row-level OSP filters, field-level PSP masking, Dual-UID process isolation (`10001`/`10002`), SSRF egress firewall, Vault secret custody, persistent HITL approval gates, immutable Audit Ledger, and Ed25519-signed updates.
+- **Zero-Fork Turnkey Fit-Out (`.fdbpkg`)**: Ship vertical industry solutions as cryptographically signed bundles with an isolated L5 Tenant Overlay — upgradeable and rollback-safe without ever forking the core server.
+
+## 7-Repository Architecture
+
+| Repository | Role |
+| :--- | :--- |
+| [`fdbase/fdbase`](https://github.com/fdbase/fdbase) | Core single-binary Go server, Web OS, Studio, CLI, Ontology & Connector engines, and typed OSDKs |
+| [`fdbase/desktop`](https://github.com/fdbase/desktop) | Cross-platform desktop app (Electron thin shell + Rust edge local compute daemon) |
+| [`fdbase/mobile`](https://github.com/fdbase/mobile) | Native Android (Kotlin/Compose) & iOS (Swift 6/SwiftUI) mobile clients with Tone UI |
+| [`fdbase/plugins`](https://github.com/fdbase/plugins) | Official cloud code plugins (IM channels, channel bundles, and enterprise KB connectors) |
+| [`fdbase/templates`](https://github.com/fdbase/templates) | Official zero-code industry fit-out templates and Tone UI themes |
+| [`fdbase/registry`](https://github.com/fdbase/registry) | Ed25519-signed extension, template, and theme registry index |
+| [`fdbase/site`](https://github.com/fdbase/site) | Official website (`fdbase.com`) and release / registry edge gateway |
+
+## Links & Community
+
+- **Website & Directory**: [fdbase.com](https://fdbase.com)
+- **FDE Courses & Guides**: [learn.fdbase.com](https://learn.fdbase.com)
+- **Follow on X**: [@realchendahuang](https://x.com/realchendahuang)
+- **General Contact**: [hello@fdbase.com](mailto:hello@fdbase.com)
+- **Security Reporting**: [SECURITY.md](https://github.com/fdbase/.github/blob/main/SECURITY.md) · [security@fdbase.com](mailto:security@fdbase.com)
+- **Engineering & Governance**: [CI_CD_STANDARD.md](https://github.com/fdbase/.github/blob/main/CI_CD_STANDARD.md) · [CONTRIBUTING.md](https://github.com/fdbase/.github/blob/main/CONTRIBUTING.md) · [SUPPORT.md](https://github.com/fdbase/.github/blob/main/SUPPORT.md) · [CODE_OF_CONDUCT.md](https://github.com/fdbase/.github/blob/main/CODE_OF_CONDUCT.md)

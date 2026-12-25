@@ -7,7 +7,9 @@ FDBase takes the security of our zero-trust microkernel, clients, supply chain, 
 **Please do not report security vulnerabilities through public GitHub Issues, Pull Requests, or Discussions.**
 
 1. **Preferred — GitHub Private Vulnerability Reporting**: Open the **Security** tab of the affected repository and select **Advisories → Report a vulnerability** (for core server/protocol issues, go directly to [`fdbase/fdbase` Security Advisories](https://github.com/fdbase/fdbase/security/advisories/new)).
-2. **Fallback — Private Maintainer Contact**: If Private Vulnerability Reporting is not enabled on a specific repository, do **not** post exploit details publicly. Open a brief, non-sensitive message in [GitHub Discussions](https://github.com/fdbase/fdbase/discussions) tagging `@realchendahuang` (or use the official channels on [fdbase.com](https://fdbase.com)) to request a private channel before sharing technical details.
+2. **Direct Private Email**: Send your report directly to **[`security@fdbase.com`](mailto:security@fdbase.com)** — use this if Private Vulnerability Reporting is unavailable on a specific repository, for cross-repository issues, or for private escalation.
+
+For general non-security inquiries, contact [`hello@fdbase.com`](mailto:hello@fdbase.com) or reach out via [Support](https://github.com/fdbase/.github/blob/main/SUPPORT.md). Never disclose unpatched vulnerabilities on public issues, discussions, or X ([`@realchendahuang`](https://x.com/realchendahuang)).
 
 ### What to Include
 

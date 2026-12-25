@@ -8,7 +8,9 @@ Need help with FDBase? Use the channel that best matches your question:
 | **Core Architecture & Specs** | Architecture, Fit-Out Standard, Extension Standard, Plugin Constitution & OpenAPI 3.1 | [`fdbase/fdbase/docs`](https://github.com/fdbase/fdbase/tree/main/docs) |
 | **GitHub Discussions** | Usage questions, self-hosting troubleshooting, FDE patterns & early design ideas | [FDBase Discussions](https://github.com/fdbase/fdbase/discussions) |
 | **Issue Trackers** | Reproducible bug reports & scoped feature requests (file under the matching repo) | [github.com/fdbase](https://github.com/fdbase) |
-| **Security Reports** | Private vulnerability reporting (never open a public issue) | [`SECURITY.md`](https://github.com/fdbase/.github/blob/main/SECURITY.md) |
+| **X (Updates & Community)** | Release highlights, architecture notes & founder updates | [`@realchendahuang`](https://x.com/realchendahuang) |
+| **General Contact** | Ecosystem inquiries, partnerships & direct contact | [`hello@fdbase.com`](mailto:hello@fdbase.com) |
+| **Security & CoC Reports** | Private vulnerability or Code of Conduct reporting (never open a public issue) | [`SECURITY.md`](https://github.com/fdbase/.github/blob/main/SECURITY.md) · [`security@fdbase.com`](mailto:security@fdbase.com) |
 
 ## Repository Map
 

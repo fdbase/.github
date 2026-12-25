@@ -59,12 +59,12 @@ representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the FDBase project maintainers responsible for enforcement via
-[`@realchendahuang`](https://github.com/realchendahuang) on GitHub or through
-the official project contact channels listed on [fdbase.com](https://fdbase.com).
-(For security vulnerabilities, please follow
+reported privately to the FDBase project maintainers responsible for
+enforcement at **[`security@fdbase.com`](mailto:security@fdbase.com)** (or via
+[`@realchendahuang`](https://github.com/realchendahuang) on GitHub). For
+security vulnerabilities, please follow
 [`SECURITY.md`](https://github.com/fdbase/.github/blob/main/SECURITY.md)
-instead.)
+instead.
 
 All complaints will be reviewed and investigated promptly and fairly.
 
