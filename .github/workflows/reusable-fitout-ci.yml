@@ -317,9 +317,15 @@ jobs:
           fi
 
           echo "=== 3. Fit-Out directory conformance (Gold required) ==="
-          fdbase-conformance fitout .
+          # Stage a clean copy without VCS metadata (.git) so directory-level scans
+          # mirror the exact packaged bundle tree (actions/checkout includes .git/).
+          stage_dir="$(mktemp -d "${RUNNER_TEMP}/fitout-stage-XXXXXX")"
+          trap 'rm -rf "${stage_dir}"' EXIT
+          tar --exclude='.git' --exclude='.DS_Store' --exclude='*.fdbpkg' -cf - . | tar -xf - -C "${stage_dir}"
+
+          fdbase-conformance fitout "${stage_dir}"
           report_json="${RUNNER_TEMP}/fitout-dir-conformance.json"
-          fdbase-conformance fitout . --json > "${report_json}"
+          fdbase-conformance fitout "${stage_dir}" --json > "${report_json}"
           python3 - "${report_json}" <<'PY'
           import json
           from pathlib import Path
