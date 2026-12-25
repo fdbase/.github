@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/fdbase/fdbase/discussions
+    about: Ask usage questions, troubleshoot deployments, or brainstorm ideas before filing an issue.
+  - name: Security Vulnerability Reporting
+    url: https://github.com/fdbase/.github/blob/main/SECURITY.md
+    about: Report security vulnerabilities privately — never disclose vulnerabilities in public issues.
+  - name: Documentation & Website
+    url: https://fdbase.com
+    about: Browse official FDBase documentation, deployment guides, and the extension directory.

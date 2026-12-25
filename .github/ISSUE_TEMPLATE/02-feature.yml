@@ -1,0 +1,35 @@
+name: Feature Request
+description: Propose a well-scoped enhancement or new capability
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For open-ended architecture brainstorming or general questions, please start in [GitHub Discussions](https://github.com/fdbase/fdbase/discussions).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: What problem does this solve, and who benefits?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the expected behavior, API/UX change, or design direction.
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Verification / Acceptance Criteria
+      description: How can we deterministically verify this feature works as intended?
+      placeholder: |
+        - [ ] Unit / integration test covering ...
+        - [ ] Documentation updated
+    validations:
+      required: false

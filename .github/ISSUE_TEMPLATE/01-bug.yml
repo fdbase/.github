@@ -1,0 +1,50 @@
+name: Bug Report
+description: Report a reproducible bug or regression
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues before opening a new one.
+        **Security vulnerabilities**: Do **not** file public issues — follow [`SECURITY.md`](https://github.com/fdbase/.github/blob/main/SECURITY.md).
+        **Privacy**: Redact any API keys, tokens, private keys, or internal credentials before submitting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear, concise description of the bug.
+      placeholder: What went wrong?
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps, commands, or inputs needed to reproduce the issue.
+      placeholder: |
+        1. Run `...`
+        2. Observe `...`
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What you expected to happen and what actually happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment & Logs
+      description: Version or commit SHA, OS/architecture, deployment mode or profile, and sanitized error logs.
+      placeholder: |
+        - Version / Commit:
+        - OS / Arch:
+        - Logs:
+    validations:
+      required: false

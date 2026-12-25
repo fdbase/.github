@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Verify reusable workflow contracts & local Markdown links
+      - name: Verify reusable workflows, issue templates & local Markdown links
         run: |
           set -euo pipefail
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
@@ -56,10 +56,67 @@ jobs:
                   if "timeout-minutes" not in job:
                       errors.append(f"{wf}: job '{job_id}' missing timeout-minutes")
 
+          # Validate required org community health files and YAML Issue Templates.
+          required_health_files = [
+              "SECURITY.md",
+              "CONTRIBUTING.md",
+              "CODE_OF_CONDUCT.md",
+              "SUPPORT.md",
+              ".github/PULL_REQUEST_TEMPLATE.md",
+              ".github/ISSUE_TEMPLATE/config.yml",
+          ]
+          for rel in required_health_files:
+              if not (root / rel).is_file():
+                  errors.append(f"missing required org community health file: {rel}")
+
+          valid_form_types = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
+          issue_templates = sorted((root / ".github" / "ISSUE_TEMPLATE").glob("*.y*ml"))
+          if len(issue_templates) < 2:
+              errors.append("Expected config.yml plus at least one YAML Issue Form under .github/ISSUE_TEMPLATE/")
+
+          for tpl in issue_templates:
+              doc = yaml.safe_load(tpl.read_text(encoding="utf-8"))
+              if not isinstance(doc, dict):
+                  errors.append(f"{tpl}: YAML root must be a mapping")
+                  continue
+              if tpl.name == "config.yml":
+                  links = doc.get("contact_links")
+                  if not isinstance(links, list) or not links:
+                      errors.append(f"{tpl}: contact_links must be a non-empty list")
+                  else:
+                      for idx, item in enumerate(links, start=1):
+                          if not isinstance(item, dict):
+                              errors.append(f"{tpl}: contact_links[{idx}] must be a mapping")
+                              continue
+                          for key in ("name", "url", "about"):
+                              if not isinstance(item.get(key), str) or not item[key].strip():
+                                  errors.append(f"{tpl}: contact_links[{idx}] missing non-empty '{key}'")
+              else:
+                  for key in ("name", "description"):
+                      if not isinstance(doc.get(key), str) or not doc[key].strip():
+                          errors.append(f"{tpl}: missing non-empty '{key}'")
+                  body = doc.get("body")
+                  if not isinstance(body, list) or not body:
+                      errors.append(f"{tpl}: 'body' must be a non-empty list")
+                  else:
+                      for idx, field in enumerate(body, start=1):
+                          if not isinstance(field, dict):
+                              errors.append(f"{tpl}: body[{idx}] must be a mapping")
+                              continue
+                          ftype = field.get("type")
+                          if ftype not in valid_form_types:
+                              errors.append(f"{tpl}: body[{idx}] invalid type '{ftype}'")
+                          if not isinstance(field.get("attributes"), dict):
+                              errors.append(f"{tpl}: body[{idx}] missing 'attributes' mapping")
+
           # Check relative Markdown links in tracked .md files (outside code blocks).
           link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
           fence_re = re.compile(r"^\s*```")
+          md_count = 0
           for md in sorted(root.rglob("*.md")):
+              if ".git" in md.parts:
+                  continue
+              md_count += 1
               in_fence = False
               for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), start=1):
                   if fence_re.match(line):
@@ -79,12 +136,15 @@ jobs:
                           errors.append(f"{md}:{lineno}: broken relative link '{target}'")
 
           if errors:
-              print("FAIL: reusable workflow / docs validation failed:", file=sys.stderr)
+              print("FAIL: reusable workflow / template / docs validation failed:", file=sys.stderr)
               for err in errors:
                   print(f"  - {err}", file=sys.stderr)
               sys.exit(1)
 
-          print(f"PASS: validated {len(reusables)} reusable workflows and Markdown links")
+          print(
+              f"PASS: validated {len(reusables)} reusable workflows, "
+              f"{len(issue_templates)} issue templates, and {md_count} Markdown files"
+          )
           PY
 
   ci-gate:
