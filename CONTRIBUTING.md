@@ -2,9 +2,15 @@
 
 Thank you for contributing to [`github.com/fdbase`](https://github.com/fdbase)! This guide defines the default contributor workflow across all FDBase repositories unless a repository provides a repo-specific `CONTRIBUTING.md`.
 
-## License
+## License & Contributor Terms
 
-All FDBase repositories are 100% open-source under the **Apache License 2.0** (unless explicitly noted otherwise in a repository's `LICENSE` file). By submitting a Pull Request, you agree that your contribution is licensed under Apache-2.0.
+FDBase repositories follow a clear tiered licensing model owned by **Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司)**:
+
+- **Core & Clients (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/mobile`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](COMMERCIAL_LICENSE.md)).
+- **Ecosystem SDKs, Plugins, Templates & Registry (`server/pkg/extsdk`, `sdk/*`, `fdbase/plugins`, `fdbase/templates`, `fdbase/registry`)**: pure **Apache License 2.0**.
+- **Website & Brand Assets (`fdbase/site`)**: **All Rights Reserved**.
+
+By submitting a Pull Request or Contribution to any FDBase repository, you agree to the repository's `LICENSE` (including its Contributor Terms) and [TRADEMARK.md](TRADEMARK.md).
 
 ## Before You Start
 

@@ -7,7 +7,9 @@ Organization-wide GitHub community health files, CI/CD engineering standard, and
 Automatically inherited by every current and future repository under `github.com/fdbase` unless overridden locally:
 
 - [SECURITY.md](SECURITY.md) — Organization-wide vulnerability reporting policy, supported versions, security scope, and disclosure timeline.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — Default contributor guide aligned with DECISIONS #23 (Apache-2.0, issue-first, deterministic local & CI gates).
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Default contributor guide aligned with DECISIONS #23 & #25 (tiered FDBase licensing, issue-first, deterministic local & CI gates).
+- [COMMERCIAL_LICENSE.md](COMMERCIAL_LICENSE.md) — Organization-wide commercial licensing guide (white-labeling, multi-tenant SaaS, OEM/resale, and ecosystem SDK exemptions).
+- [TRADEMARK.md](TRADEMARK.md) — Official FDBase trademark policy owned by Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司).
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Contributor Covenant v2.1 using verified FDBase organization channels.
 - [SUPPORT.md](SUPPORT.md) — Quick pointers to documentation (`https://fdbase.com`), GitHub Discussions, and repository issue trackers.
 - [.github/ISSUE_TEMPLATE/01-bug.yml](.github/ISSUE_TEMPLATE/01-bug.yml) — Default Bug Report YAML Issue Form.

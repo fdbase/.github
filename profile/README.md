@@ -22,9 +22,9 @@
 
 ---
 
-**FDBase** is a self-hosted, 100% **Apache-2.0** open-source Enterprise Data & Action Foundation built for Forward Deployed Engineering (FDE) teams and governed AI operations.
+**FDBase** is a self-hosted, open-source Enterprise Data & Action Foundation built by **Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司)** for Forward Deployed Engineering (FDE) teams and governed AI operations.
 
-- **Minimal Sovereign Stack**: Runs on a **single static Go binary + PostgreSQL 17 + standard S3** in **512 MB RAM** — zero proprietary databases, zero cluster bloat, zero vendor lock-in, and 100% free white-labeling.
+- **Minimal Sovereign Stack**: Runs on a **single static Go binary + PostgreSQL 17 + standard S3** in **512 MB RAM** — zero proprietary databases, zero cluster bloat, zero vendor lock-in, free for single-organization self-hosting (with pure Apache-2.0 SDKs & extensions; see [COMMERCIAL_LICENSE.md](https://github.com/fdbase/.github/blob/main/COMMERCIAL_LICENSE.md) for commercial white-labeling and multi-tenant SaaS).
 - **One Declarative Ontology, Five Surfaces**: Define `ObjectType`, `LinkType`, `Interface`, dynamic OSP/PSP security policies, and Kinetic `ActionType` once in `ontology.yaml` to power REST APIs, Streamable HTTP MCP tools for AI agents, zero-dependency typed OSDKs (TypeScript / Python / Go), declarative operational views, and sandboxed `fdbase eval` regression suites.
 - **Unbypassable L1 Zero-Trust Security Microkernel**: Auth/RBAC/OIDC (`Principal.Attrs` ABAC), row-level OSP filters, field-level PSP masking, Dual-UID process isolation (`10001`/`10002`), SSRF egress firewall, Vault secret custody, persistent HITL approval gates, immutable Audit Ledger, and Ed25519-signed updates.
 - **Zero-Fork Turnkey Fit-Out (`.fdbpkg`)**: Ship vertical industry solutions as cryptographically signed bundles with an isolated L5 Tenant Overlay — upgradeable and rollback-safe without ever forking the core server.
