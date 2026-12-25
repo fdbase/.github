@@ -1,0 +1,625 @@
+name: Reusable Fit-Out CI & Release
+
+on:
+  workflow_call:
+    inputs:
+      fitout_slug:
+        description: "Expected Fit-Out slug (optional; when set, verified against fitout.json; otherwise read from fitout.json)"
+        required: false
+        type: string
+        default: ""
+      core_ref:
+        description: "Git ref (branch, tag, or commit SHA) of fdbase/fdbase used to build fdbase and fdbase-conformance"
+        required: false
+        type: string
+        default: "main"
+      run_eval:
+        description: "Run fdbase eval run when evals/*.yaml suite files exist"
+        required: false
+        type: boolean
+        default: true
+      pack_release:
+        description: "Pack release .fdbpkg and SHA256SUMS.txt artifact even on non-tag refs (v* tags always pack and publish)"
+        required: false
+        type: boolean
+        default: false
+    secrets:
+      FITOUT_SIGNING_KEY:
+        description: "Optional base64 Ed25519 private signing key for official .fdbpkg release signing"
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene-and-conformance:
+    name: Hygiene, Gold Conformance & Eval
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      slug: ${{ steps.meta.outputs.slug }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout Fit-Out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: bundle
+
+      - name: Run hygiene, secret, local-path & JSON/YAML syntax checks
+        working-directory: bundle
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import json
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+          import yaml
+
+          # Build patterns dynamically so this reusable workflow never triggers itself.
+          LOCAL_PATH_RE = re.compile(
+              r"(?:"
+              + r"/Users" + r"/[A-Za-z0-9._-]{2,}/"
+              + r"|(?<![A-Za-z0-9_])"
+              + r"C:\\Users" + r"\\[A-Za-z0-9._-]{2,}\\"
+              + r")"
+          )
+          PRIVATE_KEY_RE = re.compile(
+              r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+          )
+          SECRET_TOKEN_RE = re.compile(
+              r"\b(?:"
+              + r"ghp" + r"_[A-Za-z0-9]{20,}"
+              + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
+              + r"|" + r"gho" + r"_[A-Za-z0-9]{20,}"
+              + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+              + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
+              + r"|" + r"sk" + r"-(?!ant-xxx|proj-xxx|live-xxx|test-xxx|placeholder)[A-Za-z0-9]{28,}"
+              + r")\b"
+          )
+          SHA_PIN_RE = re.compile(
+              r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$"
+          )
+          ORG_REUSABLE_RE = re.compile(
+              r"^fdbase/\.github/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@(?:main|[0-9a-f]{40})$"
+          )
+          ALLOWED_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist", ".ci")
+          BINARY_SUFFIXES = {
+              ".png", ".icns", ".ico", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
+              ".woff", ".woff2", ".ttf", ".otf", ".zip", ".gz", ".tar", ".tgz",
+              ".dmg", ".exe", ".dll", ".so", ".dylib", ".wasm", ".bin", ".pdf",
+              ".xlsx", ".docx", ".pptx", ".fdbpkg",
+              ".jar", ".keystore", ".jks", ".p12", ".mobileprovision",
+          }
+
+          tracked = [
+              p for p in subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
+              if p
+          ]
+
+          errors: list[str] = []
+          scanned_text = 0
+          json_checked = 0
+          yaml_checked = 0
+          uses_checked = 0
+
+          for rel in tracked:
+              path = Path(rel)
+              if not path.is_file():
+                  continue
+
+              base = path.name
+              if base == ".env" or base.startswith(".env."):
+                  if not base.endswith(ALLOWED_ENV_SUFFIXES):
+                      errors.append(f"secret-file: tracked env file is forbidden: {rel}")
+
+              suffix = path.suffix.lower()
+              if suffix in BINARY_SUFFIXES:
+                  continue
+
+              raw = path.read_bytes()
+              if b"\x00" in raw[:8192]:
+                  continue
+
+              try:
+                  text = raw.decode("utf-8")
+              except UnicodeDecodeError:
+                  continue
+
+              scanned_text += 1
+
+              for lineno, line in enumerate(text.splitlines(), start=1):
+                  if LOCAL_PATH_RE.search(line):
+                      errors.append(f"local-path: {rel}:{lineno} contains a workstation home path")
+                  if PRIVATE_KEY_RE.search(line):
+                      errors.append(f"private-key: {rel}:{lineno} contains a private key header")
+                  if SECRET_TOKEN_RE.search(line):
+                      errors.append(f"secret-token: {rel}:{lineno} matches a high-confidence token pattern")
+
+              if suffix == ".json":
+                  try:
+                      json.loads(text)
+                      json_checked += 1
+                  except Exception as exc:
+                      errors.append(f"json-syntax: {rel}: {exc}")
+
+              if suffix in (".yml", ".yaml"):
+                  if "/templates/" in f"/{rel}" and "{{" in text:
+                      continue
+                  try:
+                      list(yaml.safe_load_all(text))
+                      yaml_checked += 1
+                  except Exception as exc:
+                      errors.append(f"yaml-syntax: {rel}: {exc}")
+
+              is_workflow = rel.startswith(".github/workflows/") and suffix in (".yml", ".yaml")
+              if is_workflow:
+                  try:
+                      doc = yaml.safe_load(text) or {}
+                  except Exception:
+                      continue
+                  if not isinstance(doc, dict):
+                      continue
+                  jobs = doc.get("jobs") or {}
+                  if not isinstance(jobs, dict):
+                      continue
+
+                  for job_id, job in jobs.items():
+                      if not isinstance(job, dict):
+                          continue
+                      if "runs-on" in job:
+                          runs_on = job["runs-on"]
+                          labels = runs_on if isinstance(runs_on, list) else [runs_on]
+                          for label in labels:
+                              if isinstance(label, str) and re.search(r"self-hosted|mac-mini", label, re.IGNORECASE):
+                                  errors.append(
+                                      f"forbidden-runner: {rel} job '{job_id}' uses '{label}' (cloud runners only per DECISIONS #23)"
+                                  )
+                      refs: list[tuple[str, str]] = []
+                      if isinstance(job.get("uses"), str):
+                          refs.append((f"job '{job_id}'", job["uses"].strip()))
+                      for idx, step in enumerate(job.get("steps") or [], start=1):
+                          if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                              refs.append((f"job '{job_id}' step {idx}", step["uses"].strip()))
+                      for loc, ref in refs:
+                          uses_checked += 1
+                          if ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref):
+                              continue
+                          errors.append(
+                              f"unpinned-action: {rel} {loc} uses '{ref}' (must pin to 40-char commit SHA)"
+                          )
+
+          if errors:
+              print("FAIL: Fit-Out hygiene gate failed:", file=sys.stderr)
+              for err in errors:
+                  print(f"  - {err}", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"PASS: Fit-Out hygiene gate succeeded "
+              f"(text_files={scanned_text}, json_files={json_checked}, yaml_files={yaml_checked}, action_refs={uses_checked})"
+          )
+          PY
+
+      - name: Resolve & validate Fit-Out metadata
+        id: meta
+        working-directory: bundle
+        env:
+          INPUT_FITOUT_SLUG: ${{ inputs.fitout_slug }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          fitout_path = Path("fitout.json")
+          ext_path = Path("fdbase-extension.json")
+          for req in (fitout_path, ext_path):
+              if not req.is_file():
+                  print(f"ERROR: missing required Fit-Out manifest: {req}", file=sys.stderr)
+                  sys.exit(1)
+
+          fitout_doc = json.loads(fitout_path.read_text(encoding="utf-8"))
+          ext_doc = json.loads(ext_path.read_text(encoding="utf-8"))
+
+          slug = str(fitout_doc.get("slug", "")).strip()
+          version = str(fitout_doc.get("version", "")).strip()
+          ext_slug = str(ext_doc.get("slug", "")).strip()
+          ext_version = str(ext_doc.get("version", "")).strip()
+          ext_license = str(ext_doc.get("license", "")).strip()
+          expected_slug = os.environ.get("INPUT_FITOUT_SLUG", "").strip()
+
+          if not slug or not version:
+              print("ERROR: fitout.json must define non-empty 'slug' and 'version'", file=sys.stderr)
+              sys.exit(1)
+          if not ext_license:
+              print("ERROR: fdbase-extension.json must define non-empty 'license' (e.g. PROPRIETARY or UNLICENSED)", file=sys.stderr)
+              sys.exit(1)
+          if slug != ext_slug:
+              print(f"ERROR: slug mismatch: fitout.json={slug!r} vs fdbase-extension.json={ext_slug!r}", file=sys.stderr)
+              sys.exit(1)
+          if ext_version and version != ext_version:
+              print(f"ERROR: version mismatch: fitout.json={version!r} vs fdbase-extension.json={ext_version!r}", file=sys.stderr)
+              sys.exit(1)
+          if expected_slug and expected_slug != slug:
+              print(f"ERROR: workflow input fitout_slug={expected_slug!r} does not match fitout.json slug={slug!r}", file=sys.stderr)
+              sys.exit(1)
+
+          gh_out = Path(os.environ["GITHUB_OUTPUT"])
+          with gh_out.open("a", encoding="utf-8") as f:
+              f.write(f"slug={slug}\n")
+              f.write(f"version={version}\n")
+
+          print(f"PASS: resolved Fit-Out metadata slug={slug} version={version} license={ext_license}")
+          PY
+
+      - name: Checkout public fdbase/fdbase core (anonymous, Private-repo safe)
+        env:
+          CORE_REF: ${{ inputs.core_ref }}
+        run: |
+          set -euo pipefail
+          # Anonymous shallow fetch avoids cross-repo GITHUB_TOKEN 403/404 when called from Private fdbase/fitout-* repos.
+          rm -rf core
+          mkdir -p core
+          git -C core init -q
+          git -C core remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C core -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C core checkout -q FETCH_HEAD
+          echo "Checked out fdbase/fdbase@${CORE_REF} ($(git -C core rev-parse --short HEAD))"
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: core/server/go.mod
+          cache: false
+
+      - name: Restore & Save unified Go cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: fitout-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/server/go.sum') }}
+          restore-keys: |
+            fitout-go-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build fdbase-conformance & fdbase CLI
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-bin"
+          mkdir -p "${bin_dir}"
+          (
+            cd core/server
+            go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
+            go build -trimpath -o "${bin_dir}/fdbase" ./cmd/fdbase
+          )
+          echo "${bin_dir}" >> "${GITHUB_PATH}"
+          "${bin_dir}/fdbase-conformance" version
+
+      - name: Run conformance manifest, ontology & mandatory Gold fitout checks
+        working-directory: bundle
+        run: |
+          set -euo pipefail
+          echo "=== 1. ManifestV2 conformance ==="
+          fdbase-conformance manifest fdbase-extension.json
+
+          if [[ -f ontology.yaml ]]; then
+            echo "=== 2. Enterprise Ontology conformance ==="
+            fdbase-conformance ontology ontology.yaml
+          else
+            echo "=== 2. Enterprise Ontology conformance (skipped: ontology.yaml not present) ==="
+          fi
+
+          echo "=== 3. Fit-Out directory conformance (Gold required) ==="
+          # Stage a clean copy without VCS metadata (.git) so directory-level scans
+          # mirror the exact packaged bundle tree (actions/checkout includes .git/).
+          stage_dir="$(mktemp -d "${RUNNER_TEMP}/fitout-stage-XXXXXX")"
+          trap 'rm -rf "${stage_dir}"' EXIT
+          tar --exclude='.git' --exclude='.DS_Store' --exclude='*.fdbpkg' -cf - . | tar -xf - -C "${stage_dir}"
+
+          fdbase-conformance fitout "${stage_dir}"
+          report_json="${RUNNER_TEMP}/fitout-dir-conformance.json"
+          fdbase-conformance fitout "${stage_dir}" --json > "${report_json}"
+          python3 - "${report_json}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          rep = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          passed = rep.get("passed") is True
+          cert = rep.get("certification", "")
+          if not passed or cert != "Gold":
+              print(
+                  f"ERROR: fdbase-conformance fitout must achieve PASS Gold (got passed={passed}, certification={cert!r})",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print(f"PASS: Fit-Out directory certified {cert} ({rep.get('badge', '')})")
+          PY
+
+      - name: Run ontology eval suites (when enabled and present)
+        if: ${{ inputs.run_eval }}
+        working-directory: bundle
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          suites=(evals/*.yaml evals/*.yml)
+          if (( ${#suites[@]} == 0 )); then
+            echo "Skipping fdbase eval run: no evals/*.yaml or evals/*.yml files found."
+            exit 0
+          fi
+          echo "Running ${#suites[@]} eval suite(s): ${suites[*]}"
+          if [[ -f ontology.yaml ]]; then
+            fdbase eval run evals --ontology ontology.yaml
+          else
+            fdbase eval run evals
+          fi
+
+      - name: Upload compiled CLI binaries for downstream jobs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fdbase-fitout-cli-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fdbase-bin/
+          if-no-files-found: error
+          retention-days: 1
+
+  deterministic-pack-verify:
+    name: Deterministic Pack, Verify & Tamper Reject
+    needs:
+      - hygiene-and-conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Fit-Out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: bundle
+
+      - name: Download compiled CLI binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fdbase-fitout-cli-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fdbase-bin
+
+      - name: Double-pack SHA-256 determinism, offline verify & 1-byte tamper rejection
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-bin"
+          chmod +x "${bin_dir}/fdbase" "${bin_dir}/fdbase-conformance"
+          export PATH="${bin_dir}:${PATH}"
+
+          work_dir="$(mktemp -d "${RUNNER_TEMP}/fitout-verify-XXXXXX")"
+          trap 'rm -rf "${work_dir}"' EXIT
+
+          echo "=== 1. Generate ephemeral Ed25519 test keypair outside bundle ==="
+          fdbase fitout keygen \
+            --out-priv "${work_dir}/ephemeral.key" \
+            --out-pub "${work_dir}/ephemeral.pub"
+
+          echo "=== 2. Pack .fdbpkg twice and assert bit-for-bit identical SHA-256 ==="
+          fdbase fitout pack bundle \
+            --out "${work_dir}/pack1.fdbpkg" \
+            --sign-key "${work_dir}/ephemeral.key"
+          sleep 1
+          fdbase fitout pack bundle \
+            --out "${work_dir}/pack2.fdbpkg" \
+            --sign-key "${work_dir}/ephemeral.key"
+
+          sha1="$(sha256sum "${work_dir}/pack1.fdbpkg" | awk '{print $1}')"
+          sha2="$(sha256sum "${work_dir}/pack2.fdbpkg" | awk '{print $1}')"
+          echo "pack1 SHA-256: ${sha1}"
+          echo "pack2 SHA-256: ${sha2}"
+          if [[ "${sha1}" != "${sha2}" ]]; then
+            echo "ERROR: non-deterministic .fdbpkg archive detected (SHA-256 mismatch)" >&2
+            exit 1
+          fi
+          echo "PASS: bit-for-bit deterministic SHA-256 verified."
+
+          echo "=== 3. Offline Ed25519 signature verify & archive-level Gold conformance ==="
+          fdbase fitout verify "${work_dir}/pack1.fdbpkg" \
+            --pubkey "${work_dir}/ephemeral.pub" \
+            --require-signature
+
+          archive_report="${work_dir}/archive-conformance.json"
+          fdbase-conformance fitout "${work_dir}/pack1.fdbpkg" \
+            --pubkey "${work_dir}/ephemeral.pub" \
+            --require-signature \
+            --json > "${archive_report}"
+          python3 - "${archive_report}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          rep = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if rep.get("passed") is not True or rep.get("certification") != "Gold":
+              print(
+                  f"ERROR: archive conformance must achieve PASS Gold (got passed={rep.get('passed')}, certification={rep.get('certification')!r})",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          print("PASS: .fdbpkg archive certified Gold with verified Ed25519 signature.")
+          PY
+
+          echo "=== 4. Negative test: flip 1 byte and assert hard rejection ==="
+          cp "${work_dir}/pack1.fdbpkg" "${work_dir}/tampered.fdbpkg"
+          python3 - "${work_dir}/tampered.fdbpkg" <<'PY'
+          from pathlib import Path
+          import sys
+
+          p = Path(sys.argv[1])
+          data = bytearray(p.read_bytes())
+          if not data:
+              raise SystemExit("ERROR: archive is unexpectedly empty")
+          mid = len(data) // 2
+          data[mid] ^= 0x01
+          p.write_bytes(bytes(data))
+          PY
+
+          if fdbase fitout verify "${work_dir}/tampered.fdbpkg" \
+            --pubkey "${work_dir}/ephemeral.pub" \
+            --require-signature >/dev/null 2>&1; then
+            echo "ERROR: tampered .fdbpkg unexpectedly passed offline verification!" >&2
+            exit 1
+          fi
+          echo "PASS: 1-byte tampered .fdbpkg hard-rejected by fdbase fitout verify."
+
+  release-bundle:
+    name: Sign, Checksum & Publish Release Bundle
+    needs:
+      - hygiene-and-conformance
+      - deterministic-pack-verify
+    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.pack_release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Fit-Out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: bundle
+
+      - name: Download compiled CLI binaries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: fdbase-fitout-cli-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fdbase-bin
+
+      - name: Pack official .fdbpkg & generate SHA256SUMS.txt
+        env:
+          FITOUT_SLUG: ${{ needs.hygiene-and-conformance.outputs.slug }}
+          FITOUT_VERSION: ${{ needs.hygiene-and-conformance.outputs.version }}
+          FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-bin"
+          chmod +x "${bin_dir}/fdbase" "${bin_dir}/fdbase-conformance"
+          export PATH="${bin_dir}:${PATH}"
+
+          work_dir="$(mktemp -d "${RUNNER_TEMP}/fitout-release-XXXXXX")"
+          trap 'rm -rf "${work_dir}"' EXIT
+
+          release_dir="release-assets"
+          rm -rf "${release_dir}"
+          mkdir -p "${release_dir}"
+
+          pkg_name="${FITOUT_SLUG}-${FITOUT_VERSION}.fdbpkg"
+          pkg_path="${release_dir}/${pkg_name}"
+
+          if [[ "${IS_TAG}" == "true" ]]; then
+            tag_ver="${REF_NAME#v}"
+            if [[ "${tag_ver}" != "${FITOUT_VERSION}" ]]; then
+              echo "::warning::Tag ${REF_NAME} differs from fitout.json version ${FITOUT_VERSION}; packing ${pkg_name} from manifest metadata."
+            fi
+          fi
+
+          if [[ -n "${FITOUT_SIGNING_KEY}" ]]; then
+            (
+              umask 077
+              printf '%s\n' "${FITOUT_SIGNING_KEY}" > "${work_dir}/release.key"
+            )
+            chmod 600 "${work_dir}/release.key"
+
+            # Derive raw 32-byte Ed25519 public key (supports 64-byte private key or 32-byte seed).
+            python3 - "${work_dir}/release.key" "${work_dir}/release.pub" <<'PY'
+          import base64
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          raw = base64.b64decode(Path(sys.argv[1]).read_text(encoding="utf-8").strip())
+          if len(raw) == 64:
+              pub = raw[32:]
+          elif len(raw) == 32:
+              pkcs8_der = bytes.fromhex("302e020100300506032b657004220420") + raw
+              out = subprocess.check_output(
+                  ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
+                  input=pkcs8_der,
+              )
+              pub = out[-32:]
+          else:
+              raise SystemExit(f"ERROR: FITOUT_SIGNING_KEY decoded to {len(raw)} bytes (expected 64 or 32)")
+          Path(sys.argv[2]).write_text(base64.b64encode(pub).decode("ascii") + "\n", encoding="utf-8")
+          PY
+
+            fdbase fitout pack bundle \
+              --out "${pkg_path}" \
+              --sign-key "${work_dir}/release.key"
+
+            fdbase fitout verify "${pkg_path}" \
+              --pubkey "${work_dir}/release.pub" \
+              --require-signature
+
+            archive_report="${work_dir}/release-conformance.json"
+            fdbase-conformance fitout "${pkg_path}" \
+              --pubkey "${work_dir}/release.pub" \
+              --require-signature \
+              --json > "${archive_report}"
+            sign_mode="signed (Ed25519 verified)"
+          else
+            echo "::warning::FITOUT_SIGNING_KEY secret is not configured; packing unsigned deterministic ${pkg_name}."
+            fdbase fitout pack bundle --out "${pkg_path}"
+            fdbase fitout verify "${pkg_path}"
+
+            archive_report="${work_dir}/release-conformance.json"
+            fdbase-conformance fitout "${pkg_path}" --json > "${archive_report}"
+            sign_mode="unsigned (FITOUT_SIGNING_KEY not set)"
+          fi
+
+          python3 - "${archive_report}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+
+          rep = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if rep.get("passed") is not True or rep.get("certification") != "Gold":
+              print(
+                  f"ERROR: release archive conformance must achieve PASS Gold (got passed={rep.get('passed')}, certification={rep.get('certification')!r})",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+          PY
+
+          (
+            cd "${release_dir}"
+            sha256sum "${pkg_name}" > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+
+          pkg_sha="$(awk '{print $1}' "${release_dir}/SHA256SUMS.txt")"
+          {
+            echo "### Fit-Out Release Bundle"
+            echo ""
+            echo "- **Archive**: \`${pkg_name}\`"
+            echo "- **SHA-256**: \`${pkg_sha}\`"
+            echo "- **Signature**: ${sign_mode}"
+            echo "- **Distribution**: Private commercial Fit-Out artifact — deliver signed \`.fdbpkg\` + \`SHA256SUMS.txt\` only to licensed customers / authorized FDEs."
+          } >> "${GITHUB_STEP_SUMMARY}"
+          ls -lh "${release_dir}/"
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.hygiene-and-conformance.outputs.slug }}-${{ needs.hygiene-and-conformance.outputs.version }}-release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release on v* tags
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          name: "${{ needs.hygiene-and-conformance.outputs.slug }} ${{ github.ref_name }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release-assets/*.fdbpkg
+            release-assets/SHA256SUMS.txt

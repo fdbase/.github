@@ -25,4 +25,5 @@ Automatically inherited by every current and future repository under `github.com
 - [.github/workflows/reusable-hygiene.yml](.github/workflows/reusable-hygiene.yml) — Reusable zero-secret, zero-local-path, YAML, SHA-pin, and cloud-runner hygiene gate.
 - [.github/workflows/reusable-go-ci.yml](.github/workflows/reusable-go-ci.yml) — Reusable Go fast-PR / full-`-race` CI workflow with unified Go cache.
 - [.github/workflows/reusable-pnpm-ci.yml](.github/workflows/reusable-pnpm-ci.yml) — Reusable Node 22 + pnpm 12 CI workflow (`--prefer-offline`, parallel check/test + build).
+- [.github/workflows/reusable-fitout-ci.yml](.github/workflows/reusable-fitout-ci.yml) — Reusable Layer 4 Fit-Out CI & Release workflow for private commercial `fdbase/fitout-*` repositories (All Rights Reserved; hygiene, Gold conformance, ontology eval, deterministic double-pack + tamper rejection, and signed `.fdbpkg` delivery).
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) — Self-check workflow verifying this repository, reusable workflows, issue templates, `FUNDING.yml`, and Markdown links.
