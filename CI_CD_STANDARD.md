@@ -67,6 +67,26 @@ jobs:
 
 可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`）、`lockfile-path`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
 
+### 2.4 行业精装样板间 CI 与发版流水线 (`reusable-fitout-ci.yml`)
+
+面向所有 `fdbase/fitout-*` Layer 4 行业样板间仓库的一站式确定性验房、双打包防篡改与发版流水线（详见 [第 5 章](#5-fit-out-行业样板间仓库fdbasefitout-标准-ci-接入规范)）：
+
+```yaml
+jobs:
+  fitout-ci:
+    permissions:
+      contents: write
+    uses: fdbase/.github/.github/workflows/reusable-fitout-ci.yml@main
+    with:
+      fitout_slug: "fitout-foreign-trade"
+      core_ref: "main"
+      run_eval: true
+    secrets:
+      FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }}
+```
+
+可选参数：`fitout_slug`（默认读取 `fitout.json`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` Tag 自动触发发版）；可选 Secret：`FITOUT_SIGNING_KEY`。
+
 ---
 
 ## 3. 组织已验证 Action SHA 速查表 / Approved Action SHAs
@@ -83,6 +103,9 @@ jobs:
 | `Swatinem/rust-cache` | `Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0` | `# v2.9.3` |
 | `actions/setup-java` | `actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961` | `# v4` |
 | `gradle/actions/setup-gradle` | `gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` | `# v4` |
+| `actions/upload-artifact` | `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9` | `# v7.0.2` |
+| `actions/download-artifact` | `actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333` | `# v8.0.2` |
+| `softprops/action-gh-release` | `softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3` | `# v3.1.0` |
 
 ---
 
@@ -440,7 +463,46 @@ permissions:
 
 ---
 
-## 5. 分支保护推荐配置 / Recommended Branch Ruleset
+## 5. Fit-Out 行业样板间仓库（`fdbase/fitout-*`）标准 CI 接入规范
+
+所有 `fdbase/fitout-*` Layer 4 行业精装样板间仓库必须零 Fork、零重编译 `fdbased`，统一通过组织级可复用工作流 `reusable-fitout-ci.yml` 执行三段确定性门禁与发版：
+
+1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 从 `fdbase/fdbase`（`core_ref`）构建 `fdbase-conformance` 与 `fdbase` CLI → 依次执行 `fdbase-conformance manifest fdbase-extension.json`、`fdbase-conformance ontology ontology.yaml`（存在时）、`fdbase-conformance fitout .`（**强制 `PASS Gold`**），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时执行 `fdbase eval run`。
+2. **`deterministic-pack-verify`**：使用隔离临时 Ed25519 密钥对两次打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase fitout verify --require-signature` 与包级 Gold 验房通过 → 翻转 1 字节验证 **硬拒绝**。
+3. **`release-bundle`**（仅 `refs/tags/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式 `<slug>-<ver>.fdbpkg` 并校验签名与 `SHA256SUMS.txt`，上传 Workflow Artifact 并在 `v*` Tag 上自动发布 GitHub Release。
+
+### 5.1 10 行标准调用示例（`.github/workflows/ci-release.yml`）
+
+```yaml
+name: Fit-Out CI & Release
+on:
+  push: { branches: [main], tags: ["v*"] }
+  pull_request: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  fitout-ci:
+    permissions: { contents: write }
+    uses: fdbase/.github/.github/workflows/reusable-fitout-ci.yml@main
+    with: { fitout_slug: "fitout-foreign-trade", core_ref: "main", run_eval: true }
+    secrets: { FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }} }
+```
+
+### 5.2 完整 Inputs / Secrets 契约
+
+| 参数 / Secret | 类型 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `with.fitout_slug` | `string` | `""` | 可选；传值时强校验与 `fitout.json` / `fdbase-extension.json` 的 `slug` 严格一致，留空自动读取 `fitout.json` |
+| `with.core_ref` | `string` | `"main"` | 拉取 `fdbase/fdbase` 编译 `fdbase-conformance` 与 `fdbase` CLI 的分支、Tag 或 Commit SHA |
+| `with.run_eval` | `boolean` | `true` | 当仓库存在 `evals/*.yaml`（或 `*.yml`）时执行 `fdbase eval run` |
+| `with.pack_release` | `boolean` | `false` | 设为 `true` 时在非 Tag 分支也产出 `<slug>-<ver>.fdbpkg` + `SHA256SUMS.txt` Artifact（`v*` Tag 自动触发并发布 Release） |
+| `secrets.FITOUT_SIGNING_KEY` | `secret` | 可选 | Base64 编码的 Ed25519 私钥（64 字节私钥或 32 字节种子）；配置后强制 `--require-signature` 验签，未配置则打包未签名确定性归档并发出 Warning |
+
+> **最小权限说明**：调用方工作流顶层保持 `permissions: { contents: read }`，仅在调用 `reusable-fitout-ci.yml` 的 Job 上声明 `permissions: { contents: write }`（用于 `v*` Tag 发布 GitHub Release）。若仓库启用分支 Ruleset，建议额外追加标准 5 行 `CI Gate` 聚合 Job（`needs: [fitout-ci]`、`if: always()`）供 Ruleset 稳定绑定。
+
+---
+
+## 6. 分支保护推荐配置 / Recommended Branch Ruleset
 
 在仓库 `Settings → Rules → Rulesets` 为 `main` 启用最小确定性保护：
 - 禁止删除 `main` (`deletion`)、禁止强推 (`non_fast_forward`)
