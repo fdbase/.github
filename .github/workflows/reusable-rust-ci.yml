@@ -1,0 +1,116 @@
+name: Reusable Rust CI
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Directory containing Cargo.toml"
+        required: false
+        type: string
+        default: "."
+      mode:
+        description: "Execution mode: auto (PR debug fast lane, main/dispatch adds --release build), fast, or full"
+        required: false
+        type: string
+        default: "auto"
+      run-fmt:
+        description: "Run cargo fmt --all -- --check"
+        required: false
+        type: boolean
+        default: true
+      run-clippy:
+        description: "Run cargo clippy --workspace --all-targets -- -D warnings"
+        required: false
+        type: boolean
+        default: true
+      test-args:
+        description: "Arguments passed to cargo test"
+        required: false
+        type: string
+        default: "--workspace"
+      extra-command:
+        description: "Optional extra command run inside working-directory after tests succeed"
+        required: false
+        type: string
+        default: ""
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  rust-ci:
+    name: Rust CI (${{ inputs.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Restore & Save Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ${{ inputs.working-directory }}
+
+      - name: Run Rust format, clippy, tests & optional release build
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_WORKDIR: ${{ inputs.working-directory }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_RUN_FMT: ${{ inputs.run-fmt }}
+          INPUT_RUN_CLIPPY: ${{ inputs.run-clippy }}
+          INPUT_TEST_ARGS: ${{ inputs.test-args }}
+          INPUT_EXTRA_CMD: ${{ inputs.extra-command }}
+        run: |
+          set -euo pipefail
+          cd "${INPUT_WORKDIR}"
+
+          effective_mode="${INPUT_MODE}"
+          if [[ "${effective_mode}" == "auto" ]]; then
+            if [[ "${EVENT_NAME}" == "pull_request" || "${EVENT_NAME}" == "pull_request_target" ]]; then
+              effective_mode="fast"
+            else
+              effective_mode="full"
+            fi
+          fi
+
+          if [[ "${effective_mode}" != "fast" && "${effective_mode}" != "full" ]]; then
+            echo "ERROR: unsupported mode '${effective_mode}' (expected auto, fast, or full)" >&2
+            exit 1
+          fi
+
+          if [[ "${INPUT_RUN_FMT}" == "true" ]]; then
+            cargo fmt --all -- --check
+          fi
+
+          if [[ "${INPUT_RUN_CLIPPY}" == "true" ]]; then
+            cargo clippy --workspace --all-targets -- -D warnings
+          fi
+
+          read -r -a TEST_ARGS_ARR <<< "${INPUT_TEST_ARGS}"
+          cargo test "${TEST_ARGS_ARR[@]}"
+
+          if [[ "${effective_mode}" == "full" ]]; then
+            cargo build --workspace --release
+          fi
+
+          if [[ -n "${INPUT_EXTRA_CMD}" ]]; then
+            echo "=== Running extra-command ==="
+            bash -euo pipefail -c "${INPUT_EXTRA_CMD}"
+          fi
+
+          {
+            echo "### Reusable Rust CI"
+            echo ""
+            echo "- **Mode**: \`${effective_mode}\` · **Workdir**: \`${INPUT_WORKDIR}\`"
+          } >> "${GITHUB_STEP_SUMMARY}"
