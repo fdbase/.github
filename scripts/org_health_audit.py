@@ -246,13 +246,29 @@ def audit_org_repos(token: str | None) -> tuple[list[dict[str, object]], list[st
         cp_status, cp_data = gh_api(f"repos/{ORG}/{name}/community/profile", token)
         health_pct = cp_data.get("health_percentage", "?") if cp_status == 200 and isinstance(cp_data, dict) else "?"
 
-        # Latest main workflow run status
-        runs_status, runs_data = gh_api(f"repos/{ORG}/{name}/actions/runs?branch=main&per_page=1", token)
+        # Latest main CI workflow run status (prefer primary ci.yml; fall back to all workflows)
+        runs_status, runs_data = gh_api(
+            f"repos/{ORG}/{name}/actions/workflows/ci.yml/runs?branch=main&per_page=1",
+            token,
+        )
+        wf_runs = (
+            runs_data.get("workflow_runs")
+            if runs_status == 200 and isinstance(runs_data, dict)
+            else None
+        )
+        if not (isinstance(wf_runs, list) and wf_runs):
+            runs_status, runs_data = gh_api(
+                f"repos/{ORG}/{name}/actions/runs?branch=main&per_page=1",
+                token,
+            )
+            wf_runs = (
+                runs_data.get("workflow_runs")
+                if runs_status == 200 and isinstance(runs_data, dict)
+                else None
+            )
         latest_ci = "none"
-        if runs_status == 200 and isinstance(runs_data, dict):
-            wf_runs = runs_data.get("workflow_runs")
-            if isinstance(wf_runs, list) and wf_runs and isinstance(wf_runs[0], dict):
-                latest_ci = str(wf_runs[0].get("conclusion") or wf_runs[0].get("status") or "unknown")
+        if isinstance(wf_runs, list) and wf_runs and isinstance(wf_runs[0], dict):
+            latest_ci = str(wf_runs[0].get("conclusion") or wf_runs[0].get("status") or "unknown")
 
         # Dependabot configuration check
         dep_status, _ = gh_api(f"repos/{ORG}/{name}/contents/.github/dependabot.yml", token)

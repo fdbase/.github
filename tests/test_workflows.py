@@ -742,6 +742,61 @@ class TestControlPlaneAndParity(unittest.TestCase):
         self.assertGreaterEqual(len(payload["assets"]), 15)
         self.assertEqual(payload["failures"], [])
 
+    def test_org_health_audit_prefers_ci_yml_runs_with_fallback(self) -> None:
+        import importlib.util
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("org_health_audit", ROOT / "scripts" / "org_health_audit.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        called_paths: list[str] = []
+
+        def fake_gh_api(path: str, token: str | None) -> tuple[int, object]:
+            called_paths.append(path)
+            if path == "orgs/fdbase/repos?type=public&per_page=50":
+                return 200, [
+                    {"name": "app-with-ci", "archived": False, "license": {"spdx_id": "Apache-2.0"}},
+                    {"name": "app-no-ci-yml", "archived": False, "license": {"spdx_id": "Apache-2.0"}},
+                ]
+            if path.endswith("/community/profile"):
+                return 200, {"health_percentage": 100}
+            if path == "repos/fdbase/app-with-ci/actions/workflows/ci.yml/runs?branch=main&per_page=1":
+                return 200, {"workflow_runs": [{"conclusion": "success", "status": "completed"}]}
+            if path == "repos/fdbase/app-with-ci/actions/runs?branch=main&per_page=1":
+                return 200, {"workflow_runs": [{"conclusion": "failure", "status": "completed"}]}
+            if path == "repos/fdbase/app-no-ci-yml/actions/workflows/ci.yml/runs?branch=main&per_page=1":
+                return 404, None
+            if path == "repos/fdbase/app-no-ci-yml/actions/runs?branch=main&per_page=1":
+                return 200, {"workflow_runs": [{"conclusion": "neutral", "status": "completed"}]}
+            if path.endswith("/contents/.github/dependabot.yml"):
+                return 200, {"name": "dependabot.yml"}
+            if path.endswith("/contents/.github/workflows"):
+                return 200, []
+            return 404, None
+
+        with mock.patch.object(mod, "gh_api", side_effect=fake_gh_api):
+            rows, failures, advisories = mod.audit_org_repos(token=None)
+
+        self.assertEqual(failures, [])
+        self.assertEqual(advisories, [])
+        by_repo = {r["repo"]: r for r in rows}
+        self.assertEqual(by_repo["fdbase/app-with-ci"]["latest_ci"], "success")
+        self.assertEqual(by_repo["fdbase/app-no-ci-yml"]["latest_ci"], "neutral")
+        self.assertIn(
+            "repos/fdbase/app-with-ci/actions/workflows/ci.yml/runs?branch=main&per_page=1",
+            called_paths,
+        )
+        self.assertNotIn(
+            "repos/fdbase/app-with-ci/actions/runs?branch=main&per_page=1",
+            called_paths,
+        )
+        self.assertIn(
+            "repos/fdbase/app-no-ci-yml/actions/runs?branch=main&per_page=1",
+            called_paths,
+        )
+
 
 class TestReusableWorkflowBehavior(unittest.TestCase):
     @staticmethod
