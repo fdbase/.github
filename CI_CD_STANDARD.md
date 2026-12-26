@@ -33,11 +33,11 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 ```
 
-可选参数：`check-yaml`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`（均为 boolean，默认 `true`），以及 `yaml-ignore-regex`、`path-ignore-regex`。
+可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`，以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`）与 `core-ref`（默认 `"main"`）。
 
 ### 2.2 Go 快慢双轨 CI (`reusable-go-ci.yml`)
 
-自动在 PR 跑 `go test -p 4`（快道）、在 `main` / `workflow_dispatch` 跑 `go test -p 4 -race -count=1`（全量），内置统一 `~/go/pkg/mod` + `~/.cache/go-build` 缓存：
+自动在 PR 跑 `go test -p 4`（快道）、在 `main` / `workflow_dispatch` 跑 `go test -p 4 -race -count=1`（全量），内置统一 `~/go/pkg/mod` + `~/.cache/go-build` 缓存（兼容无外部依赖的纯标准库 `go.mod`）：
 
 ```yaml
 jobs:
@@ -48,11 +48,11 @@ jobs:
       mode: "auto" # auto | fast | full
 ```
 
-可选参数：`go-version`、`go-version-file`、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
+可选参数：`go-version`、`go-version-file`、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cgo-enabled`（如 `"0"`）、`extra-command`、`conformance-manifests`（如 `"**/fdbase-extension.json"`，复用已安装的 Go 工具链编译执行主仓权威 `fdbase-conformance manifest`）、`core-ref`（默认 `"main"`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
 
 ### 2.3 Node 22 + pnpm 12 CI (`reusable-pnpm-ci.yml`)
 
-使用 `pnpm install --frozen-lockfile --prefer-offline`，并行执行 `check-command` 与 `test-command`，再执行 `build-command`：
+使用 `pnpm install --frozen-lockfile --prefer-offline`（零外部依赖无 `pnpm-lock.yaml` 时自动兼容 `pnpm install --prefer-offline`），并行执行 `check-command` 与 `test-command`，再执行 `build-command`：
 
 ```yaml
 jobs:
@@ -65,9 +65,24 @@ jobs:
       build-command: "pnpm run build"
 ```
 
-可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`）、`lockfile-path`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
+可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`）、`lockfile-path`、`conformance-manifests`、`core-ref`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
 
-### 2.4 商业行业精装样板房 CI 与发版流水线 (`reusable-fitout-ci.yml`)
+### 2.4 权威扩展与本体一致性门禁 (`reusable-conformance.yml`)
+
+供任何插件、办公边车套件、模板或索引仓库（`fdbase/workspace-suite`、`fdbase/plugins`、`fdbase/templates`、`fdbase/registry` 等）一键调用主仓 `fdbase-conformance` 校验全部 `fdbase-extension.json` 与 `ontology.yaml`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
+
+```yaml
+jobs:
+  conformance:
+    uses: fdbase/.github/.github/workflows/reusable-conformance.yml@main
+    with:
+      manifest-glob: "**/fdbase-extension.json"
+      check-ontology: true
+```
+
+可选参数：`manifest-glob`（默认 `"**/fdbase-extension.json"`）、`ontology-glob`（默认 `"**/ontology.yaml"`）、`check-ontology`（默认 `true`）、`exclude-regex`、`require-match`（默认 `true`）、`core-ref`（默认 `"main"`）、`timeout-minutes`（默认 `10`）。
+
+### 2.5 商业行业精装样板房 CI 与发版流水线 (`reusable-fitout-ci.yml`)
 
 面向所有 `fdbase/fitout-*` **闭源商业私有仓（Private · All Rights Reserved）** 的一站式确定性验房、双打包防篡改与签名 `.fdbpkg` 发版流水线（对外仅通过官网 `fdbase.com` 展示实机效果，向付费客户与授权 FDE 交付签名 `.fdbpkg`；详见 [第 5 章](#5-fit-out-行业样板间仓库fdbasefitout-标准-ci-接入规范)）：
 
@@ -83,6 +98,19 @@ jobs:
       run_eval: true
     secrets:
       FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }}
+
+  ci-gate:
+    name: CI Gate
+    needs: [fitout-ci]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_FITOUT: ${{ needs.fitout-ci.result }}
+        run: |
+          set -euo pipefail
+          [[ "${RES_FITOUT}" == "success" || "${RES_FITOUT}" == "skipped" ]] || exit 1
 ```
 
 可选参数：`fitout_slug`（默认读取 `fitout.json`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` Tag 自动触发发版）；可选 Secret：`FITOUT_SIGNING_KEY`。
@@ -461,6 +489,54 @@ permissions:
   contents: read
 ```
 
+### 4.7 Go Ecosystem Plugin / Sidecar Suite (`fdbase/workspace-suite` & `fdbase/plugins`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
+
+  go:
+    uses: fdbase/.github/.github/workflows/reusable-go-ci.yml@main
+    with:
+      working-directory: "."
+      mode: "auto"
+      cgo-enabled: "0"
+      conformance-manifests: "**/fdbase-extension.json"
+
+  ci-gate:
+    name: CI Gate
+    needs: [hygiene, go]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_HYGIENE: ${{ needs.hygiene.result }}
+          RES_GO: ${{ needs.go.result }}
+        run: |
+          set -euo pipefail
+          for res in "${RES_HYGIENE}" "${RES_GO}"; do
+            [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
+          done
+```
+
 ---
 
 ## 5. Fit-Out 行业样板间仓库（`fdbase/fitout-*`）标准 CI 接入规范
@@ -473,7 +549,7 @@ permissions:
 2. **`deterministic-pack-verify`**：使用隔离临时 Ed25519 密钥对两次打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase fitout verify --require-signature` 与包级 Gold 验房通过 → 翻转 1 字节验证 **硬拒绝**。
 3. **`release-bundle`**（仅 `refs/tags/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式商业交付包 `<slug>-<ver>.fdbpkg` 并校验签名与 `SHA256SUMS.txt`，上传私有 Workflow Artifact 并在 `v*` Tag 上自动发布私有 GitHub Release（仅限组织内部/授权 FDE 下载交付，严禁公开传播）。
 
-### 5.1 10 行标准调用示例（`.github/workflows/ci-release.yml`）
+### 5.1 标准调用示例（`.github/workflows/ci-release.yml`）
 
 ```yaml
 name: Fit-Out CI & Release
@@ -481,6 +557,9 @@ on:
   push: { branches: [main], tags: ["v*"] }
   pull_request: { branches: [main] }
   workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions: { contents: read }
 jobs:
   fitout-ci:
@@ -488,6 +567,19 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-fitout-ci.yml@main
     with: { fitout_slug: "fitout-foreign-trade", core_ref: "main", run_eval: true }
     secrets: { FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }} }
+
+  ci-gate:
+    name: CI Gate
+    needs: [fitout-ci]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RES_FITOUT: ${{ needs.fitout-ci.result }}
+        run: |
+          set -euo pipefail
+          [[ "${RES_FITOUT}" == "success" || "${RES_FITOUT}" == "skipped" ]] || exit 1
 ```
 
 ### 5.2 完整 Inputs / Secrets 契约

@@ -56,13 +56,21 @@ jobs:
                   if "timeout-minutes" not in job:
                       errors.append(f"{wf}: job '{job_id}' missing timeout-minutes")
 
-          # Validate required org community health files, FUNDING.yml, and YAML Issue Templates.
+          # Validate required org community health files, license root isolation, FUNDING.yml, and YAML Issue Templates.
+          if (root / "COMMERCIAL_LICENSE.md").exists():
+              errors.append(
+                  "COMMERCIAL_LICENSE.md must live under docs/COMMERCIAL_LICENSE.md (never at repo root) "
+                  "to prevent default community health projection onto pure Apache-2.0 ecosystem repos"
+              )
+
           required_health_files = [
               "SECURITY.md",
               "CONTRIBUTING.md",
               "CODE_OF_CONDUCT.md",
               "SUPPORT.md",
+              "TRADEMARK.md",
               "FUNDING.yml",
+              "docs/COMMERCIAL_LICENSE.md",
               ".github/PULL_REQUEST_TEMPLATE.md",
               ".github/ISSUE_TEMPLATE/config.yml",
           ]

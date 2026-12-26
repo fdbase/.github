@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       working-directory:
-        description: "Directory containing package.json and pnpm-lock.yaml"
+        description: "Directory containing package.json (and optional pnpm-lock.yaml)"
         required: false
         type: string
         default: "."
@@ -38,6 +38,16 @@ on:
         required: false
         type: string
         default: "pnpm run build"
+      conformance-manifests:
+        description: "Optional glob(s) (relative to repo root, e.g. '**/fdbase-extension.json') to validate via authoritative fdbase-conformance manifest"
+        required: false
+        type: string
+        default: ""
+      core-ref:
+        description: "Git ref of fdbase/fdbase used when conformance-manifests is non-empty"
+        required: false
+        type: string
+        default: "main"
       node-options:
         description: "NODE_OPTIONS value"
         required: false
@@ -67,20 +77,34 @@ jobs:
         with:
           version: ${{ inputs.pnpm-version }}
 
-      - name: Setup Node.js
+      - name: Setup Node.js (with pnpm lockfile cache)
+        if: ${{ hashFiles(inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory)) != '' }}
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: ${{ inputs.node-version }}
           cache: pnpm
           cache-dependency-path: ${{ inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory) }}
 
-      - name: Install dependencies (frozen, prefer-offline)
+      - name: Setup Node.js (zero-lockfile workspace)
+        if: ${{ hashFiles(inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory)) == '' }}
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Install dependencies (frozen when lockfile present, prefer-offline)
         env:
           INPUT_WORKDIR: ${{ inputs.working-directory }}
+          INPUT_LOCKFILE: ${{ inputs.lockfile-path }}
         run: |
           set -euo pipefail
-          cd "${INPUT_WORKDIR}"
-          pnpm install --frozen-lockfile --prefer-offline
+          lock_check="${INPUT_LOCKFILE:-${INPUT_WORKDIR}/pnpm-lock.yaml}"
+          if [[ -f "${lock_check}" ]]; then
+            cd "${INPUT_WORKDIR}"
+            pnpm install --frozen-lockfile --prefer-offline
+          else
+            cd "${INPUT_WORKDIR}"
+            pnpm install --prefer-offline
+          fi
 
       - name: Parallel check & test, then build
         env:
@@ -123,3 +147,68 @@ jobs:
             echo "=== ${BUILD_CMD} ==="
             bash -euo pipefail -c "${BUILD_CMD}"
           fi
+
+      - name: Shallow fetch fdbase/fdbase core for manifest conformance
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+        run: |
+          set -euo pipefail
+          core_dir="${RUNNER_TEMP}/fdbase-core"
+          rm -rf "${core_dir}"
+          mkdir -p "${core_dir}"
+          git -C "${core_dir}" init -q
+          git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C "${core_dir}" checkout -q FETCH_HEAD
+          echo "CORE_DIR=${core_dir}" >> "${GITHUB_ENV}"
+          echo "CORE_SHA=$(git -C "${core_dir}" rev-parse HEAD)" >> "${GITHUB_ENV}"
+
+      - name: Setup Go for fdbase-conformance
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: ${{ env.CORE_DIR }}/server/go.mod
+          cache: false
+
+      - name: Restore & Save conformance Go cache
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SHA }}
+          restore-keys: |
+            conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run authoritative fdbase-conformance manifest validation
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          MANIFEST_GLOB: ${{ inputs.conformance-manifests }}
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
+          mkdir -p "${bin_dir}"
+          (cd "${CORE_DIR}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          python3 - "${bin_dir}/fdbase-conformance" <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          bin_path = sys.argv[1]
+          exclude_re = re.compile(r"(^|/)(node_modules|vendor|dist|\.git)/")
+          tokens = [t.strip() for t in re.split(r"[,\n\s]+", os.environ["MANIFEST_GLOB"]) if t.strip()]
+          found = sorted({
+              p for pat in tokens for p in Path(".").glob(pat)
+              if p.is_file() and not exclude_re.search(p.as_posix())
+          }, key=lambda p: p.as_posix())
+          if not found:
+              print("ERROR: zero manifests matched conformance-manifests", file=sys.stderr)
+              sys.exit(1)
+          for mf in found:
+              subprocess.run([bin_path, "manifest", mf.as_posix()], check=True)
+              print(f"PASS [manifest]: {mf.as_posix()}")
+          PY

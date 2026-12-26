@@ -38,6 +38,26 @@ on:
         required: false
         type: boolean
         default: true
+      cgo-enabled:
+        description: "Optional CGO_ENABLED value (e.g. '0' for pure static builds)"
+        required: false
+        type: string
+        default: ""
+      extra-command:
+        description: "Optional extra command run inside working-directory after tests succeed"
+        required: false
+        type: string
+        default: ""
+      conformance-manifests:
+        description: "Optional glob(s) (relative to repo root, e.g. '**/fdbase-extension.json') to validate via authoritative fdbase-conformance manifest"
+        required: false
+        type: string
+        default: ""
+      core-ref:
+        description: "Git ref of fdbase/fdbase used when conformance-manifests is non-empty"
+        required: false
+        type: string
+        default: "main"
       cache-key-files:
         description: "Glob pattern passed to hashFiles() for unified Go cache key"
         required: false
@@ -73,9 +93,9 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.cache-key-files) }}-${{ github.sha }}
+          key: go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.cache-key-files) != '' && hashFiles(inputs.cache-key-files) || hashFiles('**/go.mod') }}-${{ github.sha }}
           restore-keys: |
-            go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.cache-key-files) }}-
+            go-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(inputs.cache-key-files) != '' && hashFiles(inputs.cache-key-files) || hashFiles('**/go.mod') }}-
             go-v3-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run Go vet & tests
@@ -86,9 +106,15 @@ jobs:
           INPUT_TEST_PACKAGES: ${{ inputs.test-packages }}
           INPUT_TEST_PARALLEL: ${{ inputs.test-parallel }}
           INPUT_RUN_VET: ${{ inputs.run-vet }}
+          INPUT_CGO_ENABLED: ${{ inputs.cgo-enabled }}
+          INPUT_EXTRA_CMD: ${{ inputs.extra-command }}
         run: |
           set -euo pipefail
           cd "${INPUT_WORKDIR}"
+
+          if [[ -n "${INPUT_CGO_ENABLED}" ]]; then
+            export CGO_ENABLED="${INPUT_CGO_ENABLED}"
+          fi
 
           effective_mode="${INPUT_MODE}"
           if [[ "${effective_mode}" == "auto" ]]; then
@@ -116,3 +142,48 @@ jobs:
           else
             go test -p "${INPUT_TEST_PARALLEL}" -race -count=1 "${PKGS[@]}"
           fi
+
+          if [[ -n "${INPUT_EXTRA_CMD}" ]]; then
+            echo "=== Running extra-command ==="
+            bash -euo pipefail -c "${INPUT_EXTRA_CMD}"
+          fi
+
+      - name: Run authoritative fdbase-conformance manifest validation
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+          MANIFEST_GLOB: ${{ inputs.conformance-manifests }}
+        run: |
+          set -euo pipefail
+          core_dir="${RUNNER_TEMP}/fdbase-core"
+          bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
+          rm -rf "${core_dir}" "${bin_dir}"
+          mkdir -p "${core_dir}" "${bin_dir}"
+          git -C "${core_dir}" init -q
+          git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C "${core_dir}" checkout -q FETCH_HEAD
+          (cd "${core_dir}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          "${bin_dir}/fdbase-conformance" version
+
+          python3 - "${bin_dir}/fdbase-conformance" <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          bin_path = sys.argv[1]
+          exclude_re = re.compile(r"(^|/)(node_modules|vendor|dist|\.git)/")
+          tokens = [t.strip() for t in re.split(r"[,\n\s]+", os.environ["MANIFEST_GLOB"]) if t.strip()]
+          found = sorted({
+              p for pat in tokens for p in Path(".").glob(pat)
+              if p.is_file() and not exclude_re.search(p.as_posix())
+          }, key=lambda p: p.as_posix())
+          if not found:
+              print("ERROR: zero manifests matched conformance-manifests", file=sys.stderr)
+              sys.exit(1)
+          for mf in found:
+              subprocess.run([bin_path, "manifest", mf.as_posix()], check=True)
+              print(f"PASS [manifest]: {mf.as_posix()}")
+          PY
