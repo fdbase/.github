@@ -353,7 +353,9 @@ class TestCommunityHealthAndDocs(unittest.TestCase):
             ".github/ISSUE_TEMPLATE/01-bug.yml",
             ".github/ISSUE_TEMPLATE/02-feature.yml",
             ".github/workflows/reusable-rust-ci.yml",
+            ".github/workflows/reusable-python-ci.yml",
             ".github/workflows/health-sentinel.yml",
+            "scripts/sync_workflows.py",
             "scripts/org_hygiene.py",
             "scripts/org_health_audit.py",
         ]
@@ -632,6 +634,476 @@ class TestControlPlaneAndParity(unittest.TestCase):
         self.assertIn("https://fdbase.com", md)
         self.assertIn("fdbase/.github", md)
         self.assertIn("Advisories", md)
+
+    def test_sync_workflows_check_exits_zero(self) -> None:
+        res = subprocess.run(
+            ["python3", str(ROOT / "scripts" / "sync_workflows.py"), "--check", "--repo", str(ROOT)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
+        self.assertIn("PASS:", res.stdout)
+
+    def test_pwn_request_detection_across_all_three_scanners(self) -> None:
+        hygiene_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-hygiene.yml").read_text(encoding="utf-8"))
+        hygiene_script = extract_heredoc_python(hygiene_wf["jobs"]["hygiene"]["steps"][1]["run"])
+        fitout_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-fitout-ci.yml").read_text(encoding="utf-8"))
+        fitout_hygiene_script = extract_heredoc_python(
+            fitout_wf["jobs"]["hygiene-and-conformance"]["steps"][1]["run"]
+        )
+
+        # Construct untrusted PR-head ref dynamically so this test file never triggers hygiene.
+        pr_head_ref = "".join(["$", "{{", " github.event.pull_request", ".head.sha ", "}}"])
+        bad_wf = (
+            "name: PwnRequestTest\n"
+            "on:\n"
+            "  pull_request_target:\n"
+            "permissions:\n"
+            "  contents: read\n"
+            "jobs:\n"
+            "  build:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "        with:\n"
+            f"          ref: {pr_head_ref}\n"
+            "          persist-credentials: false\n"
+        )
+        files = {".github/workflows/pwn.yml": bad_wf}
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            init_temp_git_repo(tmp, files)
+
+            # 1) scripts/org_hygiene.py CLI
+            res_cli = subprocess.run(
+                ["python3", str(ROOT / "scripts" / "org_hygiene.py"), str(tmp), "--json"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_cli.returncode, 0)
+            cli_data = json.loads(res_cli.stdout)
+            self.assertIn("pwn-request:", "\n".join(cli_data["errors"]))
+
+            # 2) reusable-hygiene.yml & 3) reusable-fitout-ci.yml
+            env = {
+                **os.environ,
+                "CHECK_YAML": "true",
+                "CHECK_JSON": "true",
+                "CHECK_SHA_PINS": "true",
+                "CHECK_SECRETS": "true",
+                "CHECK_LOCAL_PATHS": "true",
+                "FORBID_SELF_HOSTED": "true",
+                "CHECK_WORKFLOW_SECURITY": "true",
+                "YAML_IGNORE_REGEX": "",
+                "PATH_IGNORE_REGEX": "",
+            }
+            for label, script in (
+                ("reusable-hygiene.yml", hygiene_script),
+                ("reusable-fitout-ci.yml", fitout_hygiene_script),
+            ):
+                with self.subTest(scanner=label):
+                    res = subprocess.run(
+                        ["python3", "-c", script],
+                        cwd=tmp,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertNotEqual(res.returncode, 0)
+                    self.assertIn("pwn-request:", res.stderr)
+
+    def test_org_health_audit_doc_urls_and_skip_network_json(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("org_health_audit", ROOT / "scripts" / "org_health_audit.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        urls = mod.extract_doc_urls(ROOT)
+        self.assertGreaterEqual(len(urls), 15)
+        self.assertEqual(len(urls), len(set(urls)), "extract_doc_urls must return deduplicated URLs")
+        for u in urls:
+            self.assertTrue(u.startswith("https://"), f"Non-HTTPS URL extracted: {u}")
+            self.assertNotIn("localhost", u.lower(), f"Localhost URL leaked: {u}")
+
+        res = subprocess.run(
+            ["python3", str(ROOT / "scripts" / "org_health_audit.py"), "--skip-network", "--json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        payload = json.loads(res.stdout)
+        self.assertTrue(payload["passed"])
+        self.assertTrue(payload["skip_network"])
+        self.assertIsInstance(payload["assets"], list)
+        self.assertGreaterEqual(len(payload["assets"]), 15)
+        self.assertEqual(payload["failures"], [])
+
+
+class TestReusableWorkflowBehavior(unittest.TestCase):
+    @staticmethod
+    def _get_step_run(workflow_name: str, job_id: str, step_name: str) -> str:
+        doc = yaml.safe_load((WORKFLOWS_DIR / workflow_name).read_text(encoding="utf-8"))
+        for step in doc["jobs"][job_id]["steps"]:
+            if step.get("name") == step_name:
+                return step["run"]
+        raise AssertionError(f"Step {step_name!r} not found in {workflow_name}:{job_id}")
+
+    def test_reusable_pnpm_ci_behavioral_execution(self) -> None:
+        run_script = self._get_step_run("reusable-pnpm-ci.yml", "pnpm-ci", "Parallel check & test, then build")
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            summary_file = tmp / "summary.md"
+            base_env = {
+                **os.environ,
+                "INPUT_WORKDIR": str(tmp),
+                "GITHUB_STEP_SUMMARY": str(summary_file),
+            }
+
+            # (i) Passing check, test, build + non-empty GITHUB_STEP_SUMMARY
+            res_ok = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_script],
+                env={
+                    **base_env,
+                    "CHECK_CMD": "echo CHECK_OK",
+                    "TEST_CMD": "echo TEST_OK",
+                    "BUILD_CMD": "echo BUILD_OK",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+            self.assertIn("CHECK_OK", res_ok.stdout)
+            self.assertIn("TEST_OK", res_ok.stdout)
+            self.assertIn("BUILD_OK", res_ok.stdout)
+            self.assertTrue(summary_file.is_file() and summary_file.stat().st_size > 0)
+
+            # (ii) Failing check exits non-zero AND stdout still contains both check and test logs
+            res_fail = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_script],
+                env={
+                    **base_env,
+                    "CHECK_CMD": "echo CHECK_FAIL_LOG; exit 1",
+                    "TEST_CMD": "echo TEST_STILL_RAN_LOG",
+                    "BUILD_CMD": "echo SHOULD_NOT_BUILD",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_fail.returncode, 0)
+            self.assertIn("CHECK_FAIL_LOG", res_fail.stdout)
+            self.assertIn("TEST_STILL_RAN_LOG", res_fail.stdout)
+            self.assertNotIn("SHOULD_NOT_BUILD", res_fail.stdout)
+
+            # (iii) Empty BUILD_CMD skips build cleanly
+            res_nobuild = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_script],
+                env={
+                    **base_env,
+                    "CHECK_CMD": "echo CHECK_ONLY",
+                    "TEST_CMD": "echo TEST_ONLY",
+                    "BUILD_CMD": "",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_nobuild.returncode, 0, msg=res_nobuild.stderr)
+            self.assertIn("CHECK_ONLY", res_nobuild.stdout)
+            self.assertIn("TEST_ONLY", res_nobuild.stdout)
+
+    def test_reusable_rust_ci_behavioral_execution(self) -> None:
+        run_script = self._get_step_run(
+            "reusable-rust-ci.yml", "rust-ci", "Run Rust format, clippy, tests & optional release build"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            log_file = tmp / "cargo_calls.log"
+            fake_cargo = fake_bin / "cargo"
+            fake_cargo.write_text(
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{log_file}"\n',
+                encoding="utf-8",
+            )
+            fake_cargo.chmod(0o755)
+            summary_file = tmp / "summary.md"
+
+            base_env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "INPUT_WORKDIR": str(tmp),
+                "INPUT_MODE": "auto",
+                "INPUT_RUN_FMT": "true",
+                "INPUT_RUN_CLIPPY": "true",
+                "INPUT_TEST_ARGS": "--workspace",
+                "INPUT_EXTRA_CMD": "",
+                "GITHUB_STEP_SUMMARY": str(summary_file),
+            }
+
+            # PR -> fast mode: fmt, clippy, test WITHOUT --release
+            res_pr = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_script],
+                env={**base_env, "EVENT_NAME": "pull_request"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_pr.returncode, 0, msg=res_pr.stderr)
+            pr_calls = log_file.read_text(encoding="utf-8")
+            self.assertIn("fmt --all -- --check", pr_calls)
+            self.assertIn("clippy --workspace --all-targets -- -D warnings", pr_calls)
+            self.assertIn("test --workspace", pr_calls)
+            self.assertNotIn("--release", pr_calls)
+
+            # Push -> full mode: adds build --workspace --release + writes GITHUB_STEP_SUMMARY
+            log_file.unlink()
+            summary_file.unlink(missing_ok=True)
+            res_push = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_script],
+                env={**base_env, "EVENT_NAME": "push"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_push.returncode, 0, msg=res_push.stderr)
+            push_calls = log_file.read_text(encoding="utf-8")
+            self.assertIn("build --workspace --release", push_calls)
+            self.assertTrue(summary_file.is_file())
+            self.assertIn("full", summary_file.read_text(encoding="utf-8"))
+
+    def test_reusable_python_ci_behavioral_execution(self) -> None:
+        py_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-python-ci.yml").read_text(encoding="utf-8"))
+        triggers = py_wf.get("on") if "on" in py_wf else py_wf.get(True)
+        inputs = triggers["workflow_call"]["inputs"]
+        for key in (
+            "working-directory",
+            "python-version",
+            "install-command",
+            "lint-command",
+            "test-command",
+            "cache",
+            "timeout-minutes",
+        ):
+            self.assertIn(key, inputs)
+
+        run_script = self._get_step_run("reusable-python-ci.yml", "python-ci", "Run Python install, lint & tests")
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            summary_file = tmp / "summary.md"
+            res = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_script],
+                env={
+                    **os.environ,
+                    "INPUT_WORKDIR": str(tmp),
+                    "INPUT_PYTHON_VERSION": "3.12",
+                    "INPUT_INSTALL_CMD": "",
+                    "INPUT_LINT_CMD": "echo PY_LINT_OK",
+                    "INPUT_TEST_CMD": "echo PY_TEST_OK",
+                    "GITHUB_STEP_SUMMARY": str(summary_file),
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stderr)
+            self.assertIn("PY_LINT_OK", res.stdout)
+            self.assertIn("PY_TEST_OK", res.stdout)
+            self.assertTrue(summary_file.is_file())
+            self.assertIn("Reusable Python CI", summary_file.read_text(encoding="utf-8"))
+
+    def test_reusable_conformance_behavioral_execution(self) -> None:
+        step_run = self._get_step_run(
+            "reusable-conformance.yml", "conformance", "Build & run authoritative fdbase-conformance"
+        )
+        conformance_py = extract_heredoc_python(step_run)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            log_file = tmp / "conf_calls.log"
+            fake_conf = tmp / "fdbase-conformance"
+            fake_conf.write_text(
+                "#!/usr/bin/env bash\n"
+                f'echo "$*" >> "{log_file}"\n'
+                'if [[ "${FAIL_MANIFEST:-0}" == "1" && "$1" == "manifest" ]]; then\n'
+                '  echo "bad manifest" >&2\n'
+                '  exit 1\n'
+                'fi\n',
+                encoding="utf-8",
+            )
+            fake_conf.chmod(0o755)
+
+            ws = tmp / "repo"
+            for rel in (
+                "pkg-a/fdbase-extension.json",
+                "pkg-a/ontology.yaml",
+                "node_modules/ignored/fdbase-extension.json",
+                "node_modules/ignored/ontology.yaml",
+                ".git/hooks/fdbase-extension.json",
+            ):
+                p = ws / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("{}\n", encoding="utf-8")
+
+            base_env = {
+                **os.environ,
+                "MANIFEST_GLOB": "**/fdbase-extension.json",
+                "ONTOLOGY_GLOB": "**/ontology.yaml",
+                "CHECK_ONTOLOGY": "true",
+                "EXCLUDE_REGEX": r"(^|/)(node_modules|vendor|dist|\.git|_core_conformance)/",
+                "REQUIRE_MATCH": "true",
+            }
+
+            # (i) Discovers real manifest & ontology while excluding node_modules/ & .git/
+            res_ok = subprocess.run(
+                ["python3", "-c", conformance_py, str(fake_conf)],
+                cwd=ws,
+                env=base_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+            calls = log_file.read_text(encoding="utf-8")
+            self.assertIn("manifest pkg-a/fdbase-extension.json", calls)
+            self.assertIn("ontology pkg-a/ontology.yaml", calls)
+            self.assertNotIn("node_modules", calls)
+            self.assertNotIn(".git", calls)
+
+            # (ii) REQUIRE_MATCH=true fails closed when 0 manifests match
+            empty_ws = tmp / "empty"
+            empty_ws.mkdir()
+            res_empty = subprocess.run(
+                ["python3", "-c", conformance_py, str(fake_conf)],
+                cwd=empty_ws,
+                env=base_env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_empty.returncode, 0)
+            self.assertIn("zero fdbase-extension.json manifests matched", res_empty.stderr)
+
+            # (iii) CHECK_ONTOLOGY=false skips ontology files
+            log_file.unlink()
+            res_no_ont = subprocess.run(
+                ["python3", "-c", conformance_py, str(fake_conf)],
+                cwd=ws,
+                env={**base_env, "CHECK_ONTOLOGY": "false"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_no_ont.returncode, 0, msg=res_no_ont.stderr)
+            no_ont_calls = log_file.read_text(encoding="utf-8")
+            self.assertIn("manifest pkg-a/fdbase-extension.json", no_ont_calls)
+            self.assertNotIn("ontology ", no_ont_calls)
+
+            # (iv) Non-zero manifest check fails closed
+            res_bad = subprocess.run(
+                ["python3", "-c", conformance_py, str(fake_conf)],
+                cwd=ws,
+                env={**base_env, "FAIL_MANIFEST": "1"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            self.assertIn("conformance violation", res_bad.stderr)
+
+    def test_reusable_fitout_ci_outputs_and_release_checksum_isolation(self) -> None:
+        fitout_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-fitout-ci.yml").read_text(encoding="utf-8"))
+        triggers = fitout_wf.get("on") if "on" in fitout_wf else fitout_wf.get(True)
+        outputs = triggers["workflow_call"]["outputs"]
+        self.assertIn("slug", outputs)
+        self.assertIn("version", outputs)
+
+        pack_script = self._get_step_run(
+            "reusable-fitout-ci.yml", "release-bundle", "Pack official .fdbpkg & generate checksums"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            runner_temp = tmp / "runner_temp"
+            bin_dir = runner_temp / "fdbase-bin"
+            bin_dir.mkdir(parents=True)
+            (tmp / "bundle" / "fitout-demo").mkdir(parents=True)
+
+            fake_fdbase = bin_dir / "fdbase"
+            fake_fdbase.write_text(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                'if [[ "$1" == "fitout" && "$2" == "pack" ]]; then\n'
+                "  out=''\n"
+                '  while [[ $# -gt 0 ]]; do\n'
+                '    if [[ "$1" == "--out" ]]; then out="$2"; shift 2; else shift; fi\n'
+                "  done\n"
+                '  printf "dummy-fdbpkg-archive" > "${out}"\n'
+                'elif [[ "$1" == "fitout" && "$2" == "verify" ]]; then\n'
+                "  exit 0\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+            fake_fdbase.chmod(0o755)
+
+            fake_conf = bin_dir / "fdbase-conformance"
+            fake_conf.write_text(
+                "#!/usr/bin/env bash\n"
+                'echo \'{"passed": true, "certification": "Gold"}\'\n',
+                encoding="utf-8",
+            )
+            fake_conf.chmod(0o755)
+
+            # Portable sha256sum fallback for macOS runners without GNU coreutils.
+            if not shutil.which("sha256sum"):
+                fake_sha = bin_dir / "sha256sum"
+                fake_sha.write_text(
+                    "#!/usr/bin/env bash\n"
+                    'exec shasum -a 256 "$@"\n',
+                    encoding="utf-8",
+                )
+                fake_sha.chmod(0o755)
+
+            summary_file = tmp / "summary.md"
+            base_env = {
+                **os.environ,
+                "RUNNER_TEMP": str(runner_temp),
+                "FITOUT_SLUG": "fitout-demo",
+                "FITOUT_VERSION": "1.0.0",
+                "FITOUT_SIGNING_KEY": "",
+                "INPUT_BUNDLE_DIR": "fitout-demo",
+                "GITHUB_STEP_SUMMARY": str(summary_file),
+            }
+
+            # (i) Monorepo global v1.0.0: creates fitout-demo-1.0.0.sha256, NOT SHA256SUMS.txt
+            res_global = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", pack_script],
+                cwd=tmp,
+                env={
+                    **base_env,
+                    "REF_NAME": "v1.0.0",
+                    "IS_GLOBAL_TAG": "true",
+                    "IS_SCOPED_TAG": "false",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_global.returncode, 0, msg=res_global.stderr)
+            rel_dir = tmp / "release-assets"
+            self.assertTrue((rel_dir / "fitout-demo-1.0.0.sha256").is_file())
+            self.assertFalse((rel_dir / "SHA256SUMS.txt").exists())
+
+            # (ii) Scoped tag fitout-demo/v1.0.0: creates BOTH fitout-demo-1.0.0.sha256 and SHA256SUMS.txt
+            res_scoped = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", pack_script],
+                cwd=tmp,
+                env={
+                    **base_env,
+                    "REF_NAME": "fitout-demo/v1.0.0",
+                    "IS_GLOBAL_TAG": "false",
+                    "IS_SCOPED_TAG": "true",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_scoped.returncode, 0, msg=res_scoped.stderr)
+            self.assertTrue((rel_dir / "fitout-demo-1.0.0.sha256").is_file())
+            self.assertTrue((rel_dir / "SHA256SUMS.txt").is_file())
 
 
 if __name__ == "__main__":
