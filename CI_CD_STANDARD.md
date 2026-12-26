@@ -25,7 +25,7 @@
 
 ### 2.1 仓库卫生与安全门禁 (`reusable-hygiene.yml`)
 
-检查零泄露凭据/私钥（含 `ghp_`/`ghs_`/`github_pat_`/`AKIA`/`AIza`/`sk-ant-`/`sk-proj-`/`sk_live_`/`npm_`/`pypi-` 与加密/明文私钥）、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 JSON/YAML 语法（仅在含 `Chart.yaml` 的 Helm 目录跳过 Go-template YAML）、`.github/workflows/` 与 `.github/actions/` 40 位 Action SHA 锁定、零 `self-hosted` Runner，以及**工作流安全门禁**（拦截 `run:` 中直接插值不可信 GitHub 上下文导致的脚本注入、禁止 `permissions: write-all`、强制 Job `timeout-minutes`）：
+检查零泄露凭据/私钥（含 `ghp_`/`ghs_`/`github_pat_`/`AKIA`/`AIza`/`sk-ant-`/`sk-proj-`/`sk_live_`/`npm_`/`pypi-` 与加密/明文私钥）、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 JSON/YAML 语法（仅在含 `Chart.yaml` 的 Helm 目录跳过 Go-template YAML）、`.github/workflows/` 与 `.github/actions/` 40 位 Action SHA 锁定、零 `self-hosted` Runner，以及**工作流安全门禁**（拦截 `run:` 中直接插值不可信 GitHub 上下文导致的脚本注入、拦截 `pwn-request` 即 `pull_request_target` 下的不安全 PR-head checkout、禁止 `permissions: write-all`、强制 Job `timeout-minutes`）：
 
 ```yaml
 jobs:
@@ -35,8 +35,8 @@ jobs:
 
 可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`、`check-workflow-security`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 `core/server` tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
 
-> **本地零延迟预检 CLI**：任意 FDBase 仓推送前可在 0.1s 内运行与 CI 规则完全同源的本地 CLI：
-> `python3 ~/code/fdbase-dot-github/scripts/org_hygiene.py`（支持 `--json`、`--path-ignore`、`--yaml-ignore`）。
+> **本地零延迟预检 CLI 与零漂移同步**：任意 FDBase 仓推送前可在 0.1s 内运行与 CI 规则完全同源的本地 CLI：
+> `python3 ~/code/fdbase-dot-github/scripts/org_hygiene.py`（支持 `--json`、`--path-ignore`、`--yaml-ignore`）。仓库内嵌工作流脚本与 `scripts/` 单一事实源通过 `scripts/sync_workflows.py --check`（CI 强制零漂移校验）与 `scripts/sync_workflows.py --apply`（本地一键同步）保持完全一致。
 
 ### 2.2 Go 快慢双轨 CI (`reusable-go-ci.yml`)
 
@@ -116,7 +116,7 @@ jobs:
           [[ "${RES_FITOUT}" == "success" || "${RES_FITOUT}" == "skipped" ]] || exit 1
 ```
 
-可选参数：`fitout_slug`（默认读取 `fitout.json`）、`bundle_dir`（默认 `"."`，Monorepo 下传子目录如 `"fitout-foreign-trade"`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` 或 `<slug>/v*` Tag 自动触发发版）、`publish_release`（默认 `true`，控制是否在匹配 Tag 上发布 GitHub Release）；可选 Secret：`FITOUT_SIGNING_KEY`。
+可选参数：`fitout_slug`（默认读取 `fitout.json`）、`bundle_dir`（默认 `"."`，Monorepo 下传子目录如 `"fitout-foreign-trade"`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` 或 `<slug>/v*` Tag 自动触发发版）、`publish_release`（默认 `true`，控制是否在匹配 Tag 上发布 GitHub Release）；可选 Secret：`FITOUT_SIGNING_KEY`；对外暴露 `workflow_call.outputs`：`slug`（解析并校验后的 Fit-Out slug）与 `version`（解析后的发版版本号），供调用方下游发布/通知 Job 直接消费。
 
 ### 2.6 Rust 快慢双轨 CI (`reusable-rust-ci.yml`)
 
@@ -133,9 +133,24 @@ jobs:
 
 可选参数：`working-directory`（默认 `"."`）、`mode`（`auto` | `fast` | `full`）、`run-fmt`（默认 `true`）、`run-clippy`（默认 `true`）、`test-args`（默认 `"--workspace"`）、`extra-command`、`timeout-minutes`（默认 `15`）。
 
-### 2.7 组织健康哨兵与 `actionlint` 静态分析
+### 2.7 Python 可复用 CI (`reusable-python-ci.yml`)
 
-- **`health-sentinel.yml`**（每周一 05:00 UTC + `workflow_dispatch`）：调用 `scripts/org_health_audit.py` 自动巡检全组织线上外链/主图/Atom 源可用性、Apache-2.0 许可根隔离以及各公开仓工作流 SHA 锁定与 Node 20 漂移，输出 Markdown 仪表盘到 `GITHUB_STEP_SUMMARY`（零 PR 耗时税）。
+3 行即用的 Python 确定性 CI，内置依赖缓存与可选 lint / test 命令配置：
+
+```yaml
+jobs:
+  python:
+    uses: fdbase/.github/.github/workflows/reusable-python-ci.yml@main
+    with:
+      working-directory: "."
+      python-version: "3.12"
+```
+
+可选参数：`working-directory`（默认 `"."`）、`python-version`（默认 `"3.12"`）、`install-command`（安装依赖命令，如 `pip install -r requirements.txt` 或 `uv sync`）、`lint-command`（可选静态检查命令，留空跳过）、`test-command`（默认 `python3 -m unittest discover -s tests -v`）、`cache`（如 `"pip"` 或 `""` 禁用缓存）、`timeout-minutes`（默认 `10`）。
+
+### 2.8 组织健康哨兵与 `actionlint` 静态分析
+
+- **`health-sentinel.yml`**（每周一 05:00 UTC + `workflow_dispatch`）：调用 `scripts/org_health_audit.py` 自动从文档中提取并校验外链可用性（auto-extracted doc URL verification）、巡检线上主图/Atom 源可用性、Apache-2.0 许可根隔离以及各公开仓工作流 SHA 锁定与 Node 20 漂移，并向 `GITHUB_STEP_SUMMARY` 输出实时全组织 CI 状态仪表盘（live org-wide CI status dashboard，零 PR 耗时税）。
 - **`actionlint` v1.7.12**：`fdbase/.github` 自检 CI 通过 SHA-256 校验安装并缓存 `actionlint` v1.7.12，对全部 `.github/workflows/*.yml` 执行 GitHub Actions 表达式类型检查与 ShellCheck 静态分析。
 
 ---
@@ -284,21 +299,11 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 
   python:
-    name: Python Tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-          cache: "pip"
-      - run: |
-          set -euo pipefail
-          if [[ -f requirements.txt ]]; then pip install -r requirements.txt; fi
-          python3 -m unittest discover -s tests -v
+    uses: fdbase/.github/.github/workflows/reusable-python-ci.yml@main
+    with:
+      working-directory: "."
+      python-version: "3.12"
+      test-command: "python3 -m unittest discover -s tests -v"
 
   ci-gate:
     name: CI Gate
@@ -598,9 +603,9 @@ jobs:
           [[ "${RES_FITOUT}" == "success" || "${RES_FITOUT}" == "skipped" ]] || exit 1
 ```
 
-### 5.2 完整 Inputs / Secrets 契约
+### 5.2 完整 Inputs / Secrets / Outputs 契约
 
-| 参数 / Secret | 类型 | 默认值 | 说明 |
+| 参数 / Secret / Output | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `with.fitout_slug` | `string` | `""` | 可选；传值时强校验与 `fitout.json` / `fdbase-extension.json` 的 `slug` 严格一致，留空自动读取 `fitout.json` |
 | `with.bundle_dir` | `string` | `"."` | 可选；Fit-Out 包在仓库内的相对子目录（单包仓默认 `"."`，`fdbase/fitouts` Monorepo 传 `"fitout-law-firm"` 等） |
@@ -609,6 +614,8 @@ jobs:
 | `with.pack_release` | `boolean` | `false` | 设为 `true` 时在非 Tag 分支也产出 `<slug>-<ver>.fdbpkg` + `<slug>-<ver>.sha256` Artifact（`v*` 与 `<slug>/v*` Tag 自动触发） |
 | `with.publish_release` | `boolean` | `true` | 设为 `true` 时在匹配 Tag 上自动发布 GitHub Release（设为 `false` 仅上传私有 Workflow Artifact） |
 | `secrets.FITOUT_SIGNING_KEY` | `secret` | 可选 | Base64 编码的 Ed25519 私钥（64 字节私钥或 32 字节种子）；配置后强制 `--require-signature` 验签，未配置则打包未签名确定性归档并发出 Warning |
+| `outputs.slug` | `output` | — | `workflow_call.outputs.slug`：解析并校验后的 Fit-Out `slug`，供调用方下游发布/通知 Job 引用 |
+| `outputs.version` | `output` | — | `workflow_call.outputs.version`：解析后的 Fit-Out 版本号（如 `1.0.0`），供调用方下游发布/通知 Job 引用 |
 
 > **最小权限说明**：调用方工作流顶层保持 `permissions: { contents: read }`，仅在调用 `reusable-fitout-ci.yml` 的 Job 上声明 `permissions: { contents: write }`（用于 `v*` Tag 发布 GitHub Release）。若仓库启用分支 Ruleset，建议额外追加标准 5 行 `CI Gate` 聚合 Job（`needs: [fitout-ci]`、`if: always()`）供 Ruleset 稳定绑定。
 

@@ -1,5 +1,8 @@
 # fdbase/.github
 
+[![CI](https://github.com/fdbase/.github/actions/workflows/ci.yml/badge.svg)](https://github.com/fdbase/.github/actions/workflows/ci.yml)
+[![Org Health Sentinel](https://github.com/fdbase/.github/actions/workflows/health-sentinel.yml/badge.svg)](https://github.com/fdbase/.github/actions/workflows/health-sentinel.yml)
+
 Organization-wide GitHub community health files, CI/CD engineering standard, and reusable GitHub Actions workflows for the [`fdbase`](https://github.com/fdbase) organization.
 
 ## Organization Community Health Defaults
@@ -21,16 +24,26 @@ Automatically inherited by every current and future repository under `github.com
 
 - [docs/COMMERCIAL_LICENSE.md](docs/COMMERCIAL_LICENSE.md) — Commercial licensing guide strictly scoped to repositories declaring `FDBase Open Source License` (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`). Stored under `docs/` rather than repository root so GitHub Default Community Health Files never auto-project commercial terms onto pure **Apache-2.0** ecosystem repositories (`fdbase/plugins`, `fdbase/.github`).
 
-## Org Profile, CI/CD Standard & Reusable Workflows
+## Reusable Workflows Matrix
 
-- [CI_CD_STANDARD.md](CI_CD_STANDARD.md) — Organization-wide CI/CD baseline (DECISIONS #23, Chinese + English) with quick-start copy-paste templates.
+All 7 organization-wide reusable workflows can be called directly via `uses: fdbase/.github/.github/workflows/<file>@main` (or pinned to a 40-char commit SHA):
+
+| Workflow | Role | Primary Inputs / Outputs |
+| :--- | :--- | :--- |
+| [.github/workflows/reusable-hygiene.yml](.github/workflows/reusable-hygiene.yml) | Zero-secret, zero-local-path, JSON/YAML, 40-char SHA-pin, cloud-runner, workflow security (`pwn-request` / script-injection / `write-all` / `timeout-minutes`), and optional `fdbase-conformance` gate | `check-yaml`, `check-json`, `check-sha-pins`, `check-secrets`, `check-local-paths`, `forbid-self-hosted`, `check-workflow-security`, `conformance-manifests`, `core-ref`, `timeout-minutes` |
+| [.github/workflows/reusable-conformance.yml](.github/workflows/reusable-conformance.yml) | Standalone authoritative `fdbase-conformance` (`manifest` + `ontology`) gate with `core/server` tree-hash binary cache | `manifest-glob`, `ontology-glob`, `check-ontology`, `exclude-regex`, `require-match`, `core-ref`, `timeout-minutes` |
+| [.github/workflows/reusable-go-ci.yml](.github/workflows/reusable-go-ci.yml) | Go fast-PR / full-`-race` CI with lockfile-keyed Go cache, `CGO_ENABLED=0`-safe `race` control, and optional `fdbase-conformance` check | `working-directory`, `mode`, `go-version`, `race`, `test-packages`, `run-vet`, `cgo-enabled`, `conformance-manifests`, `timeout-minutes` |
+| [.github/workflows/reusable-pnpm-ci.yml](.github/workflows/reusable-pnpm-ci.yml) | Node 22 + pnpm 12 CI (`packageManager`-aware, `--prefer-offline`, zero-lockfile compatible, parallel check/test + build) | `working-directory`, `node-version`, `pnpm-version`, `check-command`, `test-command`, `build-command`, `conformance-manifests`, `timeout-minutes` |
+| [.github/workflows/reusable-rust-ci.yml](.github/workflows/reusable-rust-ci.yml) | Rust fast-PR (`fmt`/`clippy`/`test`) & full-`main` (`--release`) CI with `Swatinem/rust-cache` | `working-directory`, `mode`, `run-fmt`, `run-clippy`, `test-args`, `extra-command`, `timeout-minutes` |
+| `.github/workflows/reusable-python-ci.yml` | 3-line Python CI with pip/uv caching, configurable lint & test commands, and deterministic `timeout-minutes` | `working-directory`, `python-version`, `install-command`, `lint-command`, `test-command`, `cache`, `timeout-minutes` |
+| [.github/workflows/reusable-fitout-ci.yml](.github/workflows/reusable-fitout-ci.yml) | Layer 4 commercial Fit-Out CI & Release pipeline (`fdbase/fitouts` monorepo + single-pack repos, Gold conformance, double-pack tamper check, signed `.fdbpkg`) | Inputs: `fitout_slug`, `bundle_dir`, `core_ref`, `run_eval`, `pack_release`, `publish_release` · Outputs: `slug`, `version` |
+
+## Org Profile, CI/CD Standard & Automation Scripts
+
+- [CI_CD_STANDARD.md](CI_CD_STANDARD.md) — Organization-wide CI/CD baseline (DECISIONS #23, Chinese + English) with quick-start copy-paste templates and approved 40-char Action SHAs.
 - [profile/README.md](profile/README.md) — Public organization profile rendered on `https://github.com/fdbase` (with vendored light/dark brand wordmarks under `profile/assets/`).
 - [.github/CODEOWNERS](.github/CODEOWNERS) & [.github/dependabot.yml](.github/dependabot.yml) — Ownership and automated weekly GitHub Actions SHA update automation.
-- [.github/workflows/reusable-hygiene.yml](.github/workflows/reusable-hygiene.yml) & [scripts/org_hygiene.py](scripts/org_hygiene.py) — Reusable + local-CLI zero-secret, zero-local-path, JSON/YAML, `.github/workflows/` + `.github/actions/` SHA-pin, cloud-runner, workflow script-injection/`write-all`/`timeout-minutes` security gate, and binary-cached `fdbase-conformance`.
-- [.github/workflows/reusable-go-ci.yml](.github/workflows/reusable-go-ci.yml) — Reusable Go fast-PR / full-`-race` CI workflow with lockfile-keyed Go cache, `CGO_ENABLED=0`-safe `race` control, and binary-cached `fdbase-conformance manifest` check.
-- [.github/workflows/reusable-pnpm-ci.yml](.github/workflows/reusable-pnpm-ci.yml) — Reusable Node 22 + pnpm 12 CI workflow (Node 24 `pnpm/action-setup` v6 with `packageManager` support, `--prefer-offline`, zero-lockfile compatible, parallel check/test + build, and binary-cached `fdbase-conformance`).
-- [.github/workflows/reusable-rust-ci.yml](.github/workflows/reusable-rust-ci.yml) — Reusable Rust fast-PR (`fmt`/`clippy`/`test`) & full-`main` (`--release`) CI workflow with `Swatinem/rust-cache`.
-- [.github/workflows/reusable-conformance.yml](.github/workflows/reusable-conformance.yml) — Standalone reusable authoritative `fdbase-conformance` (`manifest` + `ontology`) workflow with `core/server` tree-hash binary cache.
-- [.github/workflows/reusable-fitout-ci.yml](.github/workflows/reusable-fitout-ci.yml) — Reusable Layer 4 Fit-Out CI & Release workflow for the private commercial `fdbase/fitouts` monorepo (`bundle_dir`, `v*` + `<slug>/v*` tags, collision-free `.sha256` checksums, CLI binary cache, Gold conformance, double-pack + tamper rejection, and signed `.fdbpkg` delivery).
-- [.github/workflows/health-sentinel.yml](.github/workflows/health-sentinel.yml) & [scripts/org_health_audit.py](scripts/org_health_audit.py) — Weekly scheduled & on-demand live external asset, hero image, Atom feed, license boundary, and org-wide CI drift sentinel.
+- `scripts/sync_workflows.py` — Single-source-of-truth parity enforcement (`--check` in CI / `--apply` locally) keeping embedded workflow scripts synchronized with canonical `scripts/` modules with zero drift.
+- [scripts/org_hygiene.py](scripts/org_hygiene.py) — Canonical local-CLI and CI hygiene engine enforcing zero-secret, zero-local-path, JSON/YAML validity, 40-char Action SHA pinning, cloud-only runners, and workflow security gates including `pwn-request` (`pull_request_target` unsafe PR-head checkout) detection.
+- [.github/workflows/health-sentinel.yml](.github/workflows/health-sentinel.yml) & [scripts/org_health_audit.py](scripts/org_health_audit.py) — Weekly scheduled & on-demand sentinel with auto-extracted doc URL verification, live external asset/hero/Atom checks, license boundary verification, and a live org-wide CI status dashboard in `GITHUB_STEP_SUMMARY`.
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) & [tests/test_workflows.py](tests/test_workflows.py) — Deterministic self-check suite running SHA-256-verified `actionlint` v1.7.12, ShellCheck, workflow hardening/SHA-parity/rule-parity gates, live fixture tests of hygiene & Fit-Out metadata scripts, license root isolation, `FUNDING.yml`, issue templates, and profile HTML asset verification.
