@@ -24,10 +24,15 @@ on:
         type: boolean
         default: true
       pack_release:
-        description: "Pack release .fdbpkg and SHA256SUMS.txt artifact even on non-tag refs (v* tags always pack and publish)"
+        description: "Pack release .fdbpkg and checksum artifact even on non-tag refs (v* and <slug>/v* tags always pack)"
         required: false
         type: boolean
         default: false
+      publish_release:
+        description: "Publish GitHub Release assets on matching v* or <slug>/v* tags (set false to only upload workflow artifacts)"
+        required: false
+        type: boolean
+        default: true
     secrets:
       FITOUT_SIGNING_KEY:
         description: "Optional base64 Ed25519 private signing key for official .fdbpkg release signing"
@@ -46,9 +51,10 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout Fit-Out repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: bundle
+          persist-credentials: false
 
       - name: Run hygiene, secret, local-path & JSON/YAML syntax checks
         working-directory: bundle
@@ -74,16 +80,20 @@ jobs:
               + r")"
           )
           PRIVATE_KEY_RE = re.compile(
-              r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+              r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
           )
           SECRET_TOKEN_RE = re.compile(
               r"\b(?:"
-              + r"ghp" + r"_[A-Za-z0-9]{20,}"
+              + r"gh[pousr]" + r"_[A-Za-z0-9]{20,}"
               + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
-              + r"|" + r"gho" + r"_[A-Za-z0-9]{20,}"
               + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+              + r"|" + r"AIza" + r"[0-9A-Za-z_-]{35}"
               + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
-              + r"|" + r"sk" + r"-(?!ant-xxx|proj-xxx|live-xxx|test-xxx|placeholder)[A-Za-z0-9]{28,}"
+              + r"|" + r"npm" + r"_[A-Za-z0-9]{30,}"
+              + r"|" + r"pypi" + r"-AgEI[A-Za-z0-9_-]{30,}"
+              + r"|" + r"sk" + r"_live_(?!xxx|placeholder|example|dummy|fake)[A-Za-z0-9]{20,}"
+              + r"|" + r"sk" + r"-(?:ant-api\d+-|proj-|svcacct-)(?!xxx|placeholder|example|dummy|fake)[A-Za-z0-9_-]{20,}"
+              + r"|" + r"sk" + r"-(?!ant-|proj-|svcacct-|live-|test-|placeholder|example|dummy|fake)[A-Za-z0-9]{28,}"
               + r")\b"
           )
           SHA_PIN_RE = re.compile(
@@ -100,6 +110,14 @@ jobs:
               ".xlsx", ".docx", ".pptx", ".fdbpkg",
               ".jar", ".keystore", ".jks", ".p12", ".mobileprovision",
           }
+
+          def is_helm_template(rel_path: Path, content: str) -> bool:
+              if "/templates/" not in f"/{rel_path.as_posix()}" or "{{" not in content:
+                  return False
+              for parent in rel_path.parents:
+                  if (parent / "Chart.yaml").is_file() or (parent / "Chart.yml").is_file():
+                      return True
+              return False
 
           tracked = [
               p for p in subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
@@ -146,14 +164,16 @@ jobs:
                       errors.append(f"secret-token: {rel}:{lineno} matches a high-confidence token pattern")
 
               if suffix == ".json":
-                  try:
-                      json.loads(text)
-                      json_checked += 1
-                  except Exception as exc:
-                      errors.append(f"json-syntax: {rel}: {exc}")
+                  lower_base = base.lower()
+                  if not lower_base.startswith("tsconfig") and "/.vscode/" not in f"/{rel}":
+                      try:
+                          json.loads(text)
+                          json_checked += 1
+                      except Exception as exc:
+                          errors.append(f"json-syntax: {rel}: {exc}")
 
               if suffix in (".yml", ".yaml"):
-                  if "/templates/" in f"/{rel}" and "{{" in text:
+                  if is_helm_template(path, text):
                       continue
                   try:
                       list(yaml.safe_load_all(text))
@@ -162,13 +182,32 @@ jobs:
                       errors.append(f"yaml-syntax: {rel}: {exc}")
 
               is_workflow = rel.startswith(".github/workflows/") and suffix in (".yml", ".yaml")
-              if is_workflow:
+              is_composite_action = (
+                  rel.startswith(".github/actions/")
+                  and base in ("action.yml", "action.yaml")
+              )
+              if is_workflow or is_composite_action:
                   try:
                       doc = yaml.safe_load(text) or {}
                   except Exception:
                       continue
                   if not isinstance(doc, dict):
                       continue
+
+                  if is_composite_action:
+                      runs = doc.get("runs") or {}
+                      if isinstance(runs, dict):
+                          for idx, step in enumerate(runs.get("steps") or [], start=1):
+                              if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                                  ref = step["uses"].strip()
+                                  uses_checked += 1
+                                  if ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref):
+                                      continue
+                                  errors.append(
+                                      f"unpinned-action: {rel} composite step {idx} uses '{ref}' (must pin to 40-char commit SHA)"
+                                  )
+                      continue
+
                   jobs = doc.get("jobs") or {}
                   if not isinstance(jobs, dict):
                       continue
@@ -282,41 +321,57 @@ jobs:
           CORE_REF: ${{ inputs.core_ref }}
         run: |
           set -euo pipefail
-          # Anonymous shallow fetch avoids cross-repo GITHUB_TOKEN 403/404 when called from Private fdbase/fitout-* repos.
+          # Anonymous shallow fetch avoids cross-repo GITHUB_TOKEN 403/404 when called from Private fdbase/fitouts repos.
           rm -rf core
           mkdir -p core
           git -C core init -q
           git -C core remote add origin "https://github.com/fdbase/fdbase.git"
           git -C core -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
           git -C core checkout -q FETCH_HEAD
-          echo "Checked out fdbase/fdbase@${CORE_REF} ($(git -C core rev-parse --short HEAD))"
+          server_tree="$(git -C core rev-parse HEAD:server)"
+          {
+            echo "CORE_SERVER_TREE=${server_tree}"
+          } >> "${GITHUB_ENV}"
+          echo "Checked out fdbase/fdbase@${CORE_REF} ($(git -C core rev-parse --short HEAD), server-tree=${server_tree:0:12})"
+
+      - name: Restore compiled Fit-Out CLI binary cache
+        id: cli-bin-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fdbase-bin
+          key: fitout-cli-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SERVER_TREE }}
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: ${{ steps.cli-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: core/server/go.mod
           cache: false
 
       - name: Restore & Save unified Go cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ steps.cli-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: fitout-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/server/go.sum') }}
+          key: fitout-go-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/server/go.sum') }}
           restore-keys: |
-            fitout-go-v1-${{ runner.os }}-${{ runner.arch }}-
+            fitout-go-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build fdbase-conformance & fdbase CLI
         run: |
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-bin"
           mkdir -p "${bin_dir}"
-          (
-            cd core/server
-            go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
-            go build -trimpath -o "${bin_dir}/fdbase" ./cmd/fdbase
-          )
+          if [[ ! -x "${bin_dir}/fdbase-conformance" || ! -x "${bin_dir}/fdbase" ]]; then
+            (
+              cd core/server
+              go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
+              go build -trimpath -o "${bin_dir}/fdbase" ./cmd/fdbase
+            )
+          fi
+          chmod +x "${bin_dir}/fdbase-conformance" "${bin_dir}/fdbase"
           echo "${bin_dir}" >> "${GITHUB_PATH}"
           "${bin_dir}/fdbase-conformance" version
 
@@ -401,9 +456,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout Fit-Out repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: bundle
+          persist-credentials: false
 
       - name: Download compiled CLI binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -501,16 +557,25 @@ jobs:
     needs:
       - hygiene-and-conformance
       - deterministic-pack-verify
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || inputs.pack_release }}
+    if: >-
+      ${{
+        inputs.pack_release
+        || startsWith(github.ref, 'refs/tags/v')
+        || (
+          needs.hygiene-and-conformance.outputs.slug != ''
+          && startsWith(github.ref, format('refs/tags/{0}/v', needs.hygiene-and-conformance.outputs.slug))
+        )
+      }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
       - name: Checkout Fit-Out repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: bundle
+          persist-credentials: false
 
       - name: Download compiled CLI binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -518,14 +583,15 @@ jobs:
           name: fdbase-fitout-cli-${{ needs.hygiene-and-conformance.outputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fdbase-bin
 
-      - name: Pack official .fdbpkg & generate SHA256SUMS.txt
+      - name: Pack official .fdbpkg & generate checksums
         env:
           FITOUT_SLUG: ${{ needs.hygiene-and-conformance.outputs.slug }}
           FITOUT_VERSION: ${{ needs.hygiene-and-conformance.outputs.version }}
           FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }}
           INPUT_BUNDLE_DIR: ${{ inputs.bundle_dir }}
           REF_NAME: ${{ github.ref_name }}
-          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          IS_GLOBAL_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          IS_SCOPED_TAG: ${{ needs.hygiene-and-conformance.outputs.slug != '' && startsWith(github.ref, format('refs/tags/{0}/v', needs.hygiene-and-conformance.outputs.slug)) }}
         run: |
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-bin"
@@ -542,9 +608,14 @@ jobs:
 
           pkg_name="${FITOUT_SLUG}-${FITOUT_VERSION}.fdbpkg"
           pkg_path="${release_dir}/${pkg_name}"
+          sha_file="${FITOUT_SLUG}-${FITOUT_VERSION}.sha256"
 
-          if [[ "${IS_TAG}" == "true" ]]; then
-            tag_ver="${REF_NAME#v}"
+          if [[ "${IS_GLOBAL_TAG}" == "true" || "${IS_SCOPED_TAG}" == "true" ]]; then
+            if [[ "${REF_NAME}" == */v* ]]; then
+              tag_ver="${REF_NAME##*/v}"
+            else
+              tag_ver="${REF_NAME#v}"
+            fi
             if [[ "${tag_ver}" != "${FITOUT_VERSION}" ]]; then
               echo "::warning::Tag ${REF_NAME} differs from fitout.json version ${FITOUT_VERSION}; packing ${pkg_name} from manifest metadata."
             fi
@@ -619,18 +690,25 @@ jobs:
 
           (
             cd "${release_dir}"
-            sha256sum "${pkg_name}" > SHA256SUMS.txt
-            sha256sum -c SHA256SUMS.txt
+            sha256sum "${pkg_name}" > "${sha_file}"
+            sha256sum -c "${sha_file}"
+            # Keep SHA256SUMS.txt for single-pack repos and per-pack scoped tags;
+            # avoid filename collisions across parallel monorepo jobs on global v* tags.
+            if [[ "${INPUT_BUNDLE_DIR:-.}" == "." || "${IS_SCOPED_TAG}" == "true" ]]; then
+              cp "${sha_file}" SHA256SUMS.txt
+              sha256sum -c SHA256SUMS.txt
+            fi
           )
 
-          pkg_sha="$(awk '{print $1}' "${release_dir}/SHA256SUMS.txt")"
+          pkg_sha="$(awk '{print $1}' "${release_dir}/${sha_file}")"
           {
             echo "### Fit-Out Release Bundle"
             echo ""
             echo "- **Archive**: \`${pkg_name}\`"
+            echo "- **Checksum File**: \`${sha_file}\`"
             echo "- **SHA-256**: \`${pkg_sha}\`"
             echo "- **Signature**: ${sign_mode}"
-            echo "- **Distribution**: Private commercial Fit-Out artifact — deliver signed \`.fdbpkg\` + \`SHA256SUMS.txt\` only to licensed customers / authorized FDEs."
+            echo "- **Distribution**: Private commercial Fit-Out artifact — deliver signed \`.fdbpkg\` + checksum file only to licensed customers / authorized FDEs."
           } >> "${GITHUB_STEP_SUMMARY}"
           ls -lh "${release_dir}/"
 
@@ -642,13 +720,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release on v* tags
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+      - name: Publish GitHub Release on matching tags
+        if: >-
+          ${{
+            inputs.publish_release
+            && (
+              startsWith(github.ref, 'refs/tags/v')
+              || (
+                needs.hygiene-and-conformance.outputs.slug != ''
+                && startsWith(github.ref, format('refs/tags/{0}/v', needs.hygiene-and-conformance.outputs.slug))
+              )
+            )
+          }}
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
-          name: "${{ needs.hygiene-and-conformance.outputs.slug }} ${{ github.ref_name }}"
+          name: ${{ (inputs.bundle_dir != '.' && startsWith(github.ref, 'refs/tags/v')) && github.ref_name || format('{0} {1}', needs.hygiene-and-conformance.outputs.slug, github.ref_name) }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: |
-            release-assets/*.fdbpkg
-            release-assets/SHA256SUMS.txt
+          files: release-assets/*

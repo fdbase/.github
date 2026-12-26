@@ -10,12 +10,12 @@ FDBase repositories follow a clear tiered licensing model owned by **Ningbo Xing
 - **Ecosystem SDKs, Plugins, Office Engine Kit, Templates & Registry (`server/pkg/extsdk`, `sdk/*`, `fdbase/plugins`)**: pure **Apache License 2.0** (governed strictly by standard Apache-2.0 with zero commercial additional conditions).
 - **Website, Brand Assets & Commercial Fit-Out Showrooms (`fdbase/site`, private `fdbase/fitouts`)**: **All Rights Reserved / Proprietary**.
 
-By submitting a Pull Request or Contribution to any FDBase repository, you agree to the repository's `LICENSE` (including its Contributor Terms) and [TRADEMARK.md](TRADEMARK.md).
+By submitting a Pull Request or Contribution to any FDBase repository, you agree to the repository's `LICENSE` (including its Contributor Terms) and [`TRADEMARK.md`](https://github.com/fdbase/.github/blob/main/TRADEMARK.md).
 
 ## Before You Start
 
 1. **Issue-First for Non-Trivial Changes**:
-   - Have an open design idea, usage question, or FDE architecture topic? Start in [GitHub Discussions](https://github.com/fdbase/fdbase/discussions).
+   - Have an open design idea, usage question, or FDE architecture topic? Start in [GitHub Discussions](https://github.com/orgs/fdbase/discussions).
    - Found a bug or ready to implement a scoped feature? Open an Issue in the target repository first (typos and small documentation fixes can go straight to a PR).
 2. **Read Local Repo Guardrails**: Check the target repository's `README.md`, `AGENTS.md`, and `docs/DECISIONS.md` (if present) before editing so your changes respect existing architectural boundaries.
 

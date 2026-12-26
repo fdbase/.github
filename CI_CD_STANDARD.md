@@ -1,6 +1,6 @@
 # FDBase Organization CI/CD Standard (DECISIONS #23)
 
-> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下全部现有与未来仓库（`fdbase`、`desktop`、`ios`、`android`、`plugins`、`templates`、`registry`、`site` 及新增扩展/工具仓）。
+> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下统一 8 仓拓扑（DECISIONS #45：`fdbase`、`desktop`、`ios`、`android`、`plugins`、`site`、私有商业 `fitouts`、`.github`）及未来新增扩展/工具仓。
 >
 > **English Summary**: Every repository under `github.com/fdbase` follows one ultra-fast, deterministic, zero-AI-review, 100% GitHub-hosted CI/CD baseline. All always-on cloud AI review gates and Mac mini self-hosted runners are permanently retired.
 
@@ -25,7 +25,7 @@
 
 ### 2.1 仓库卫生与安全门禁 (`reusable-hygiene.yml`)
 
-检查零泄露凭据/私钥、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 YAML 语法、40 位 Action SHA 锁定及零 `self-hosted` Runner：
+检查零泄露凭据/私钥（含 `ghp_`/`ghs_`/`github_pat_`/`AKIA`/`AIza`/`sk-ant-`/`sk-proj-`/`sk_live_`/`npm_`/`pypi-` 与加密/明文私钥）、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 JSON/YAML 语法（仅在含 `Chart.yaml` 的 Helm 目录跳过 Go-template YAML）、`.github/workflows/` 与 `.github/actions/` 40 位 Action SHA 锁定及零 `self-hosted` Runner：
 
 ```yaml
 jobs:
@@ -33,11 +33,11 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 ```
 
-可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`，以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`）与 `core-ref`（默认 `"main"`）。
+可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 `core/server` tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
 
 ### 2.2 Go 快慢双轨 CI (`reusable-go-ci.yml`)
 
-自动在 PR 跑 `go test -p 4`（快道）、在 `main` / `workflow_dispatch` 跑 `go test -p 4 -race -count=1`（全量），内置统一 `~/go/pkg/mod` + `~/.cache/go-build` 缓存（兼容无外部依赖的纯标准库 `go.mod`）：
+自动在 PR 跑 `go test -p 4`（快道）、在 `main` / `workflow_dispatch` 跑全量测试（默认 `-race -count=1`；当显式指定 `cgo-enabled: "0"` 且 `race: "auto"` 时自动安全降级为 `CGO_ENABLED=0 go test -count=1` 避免 `-race` 与 `CGO_ENABLED=0` 冲突，传 `race: "true"` 则额外追加独立 `CGO_ENABLED=1 go test -race -count=1` 轮次），内置基于依赖锁文件的 `~/go/pkg/mod` + `~/.cache/go-build` 缓存（兼容无外部依赖的纯标准库 `go.mod`）：
 
 ```yaml
 jobs:
@@ -48,7 +48,7 @@ jobs:
       mode: "auto" # auto | fast | full
 ```
 
-可选参数：`go-version`、`go-version-file`、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cgo-enabled`（如 `"0"`）、`extra-command`、`conformance-manifests`（如 `"**/fdbase-extension.json"`，复用已安装的 Go 工具链编译执行主仓权威 `fdbase-conformance manifest`）、`core-ref`（默认 `"main"`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
+可选参数：`go-version`、`go-version-file`、`race`（`auto` | `true` | `false`，默认 `auto`）、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cgo-enabled`（如 `"0"`）、`extra-command`、`conformance-manifests`（如 `"**/fdbase-extension.json"`，支持 `GOTOOLCHAIN=auto` 与编译产物缓存）、`core-ref`（默认 `"main"`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
 
 ### 2.3 Node 22 + pnpm 12 CI (`reusable-pnpm-ci.yml`)
 
@@ -113,27 +113,29 @@ jobs:
           [[ "${RES_FITOUT}" == "success" || "${RES_FITOUT}" == "skipped" ]] || exit 1
 ```
 
-可选参数：`fitout_slug`（默认读取 `fitout.json`）、`bundle_dir`（默认 `"."`，Monorepo 下传子目录如 `"fitout-foreign-trade"`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` Tag 自动触发发版）；可选 Secret：`FITOUT_SIGNING_KEY`。
+可选参数：`fitout_slug`（默认读取 `fitout.json`）、`bundle_dir`（默认 `"."`，Monorepo 下传子目录如 `"fitout-foreign-trade"`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` 或 `<slug>/v*` Tag 自动触发发版）、`publish_release`（默认 `true`，控制是否在匹配 Tag 上发布 GitHub Release）；可选 Secret：`FITOUT_SIGNING_KEY`。
 
 ---
 
 ## 3. 组织已验证 Action SHA 速查表 / Approved Action SHAs
 
+> 所有下列 Action 均已验证运行于 **Node 24** 或原生二进制（零 Node 20 弃用告警），由 `.github/dependabot.yml` 每周自动巡检更新，并与 `.github/workflows/*.yml` 通过 `tests/test_workflows.py` 强制一致性校验。
+
 | Action | 40-char Commit SHA | Tag |
 | :--- | :--- | :--- |
-| `actions/checkout` | `actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803` | `# v6` |
-| `actions/cache` | `actions/cache@caa296126883cff596d87d8935842f9db880ef25` | `# v5` |
-| `actions/setup-go` | `actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16` | `# v6` |
-| `actions/setup-node` | `actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38` | `# v6` |
-| `pnpm/action-setup` | `pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1` | `# v4` |
+| `actions/checkout` | `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` | `# v7.0.1` |
+| `actions/cache` | `actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9` | `# v6.1.0` |
+| `actions/setup-go` | `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` | `# v7.1.0` |
+| `actions/setup-node` | `actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | `# v7.2.0` |
+| `pnpm/action-setup` | `pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115` | `# v6.1.1` |
 | `actions/setup-python` | `actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` | `# v7.1.0` |
 | `dtolnay/rust-toolchain` | `dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1` | `# stable` |
 | `Swatinem/rust-cache` | `Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0` | `# v2.9.3` |
-| `actions/setup-java` | `actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961` | `# v4` |
-| `gradle/actions/setup-gradle` | `gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` | `# v4` |
+| `actions/setup-java` | `actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880` | `# v6.3.0` |
+| `gradle/actions/setup-gradle` | `gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb` | `# v6.5.0` |
 | `actions/upload-artifact` | `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9` | `# v7.0.2` |
 | `actions/download-artifact` | `actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333` | `# v8.0.2` |
-| `softprops/action-gh-release` | `softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3` | `# v3.1.0` |
+| `softprops/action-gh-release` | `softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5` | `# v3.1.1` |
 
 ---
 
@@ -263,7 +265,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -318,7 +322,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: clippy, rustfmt
@@ -383,12 +389,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
-      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - run: ./gradlew --build-cache --parallel check :app:assembleDebug
 
   ci-gate:
@@ -435,8 +443,10 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             .build
@@ -518,6 +528,7 @@ jobs:
       working-directory: "."
       mode: "auto"
       cgo-enabled: "0"
+      race: "auto" # pure-Go static check; set "true" to add a separate CGO_ENABLED=1 -race pass on main
       conformance-manifests: "**/fdbase-extension.json"
 
   ci-gate:
@@ -547,14 +558,14 @@ jobs:
 
 1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 兼容 `PROPRIETARY`/`UNLICENSED` 商业 `license` 校验 → 匿名浅拉取公开仓 `fdbase/fdbase`（`core_ref`，避免 Private 仓 `GITHUB_TOKEN` 跨仓 403）编译 `fdbase-conformance` 与 `fdbase` CLI → 依次执行 `fdbase-conformance manifest fdbase-extension.json`、`fdbase-conformance ontology ontology.yaml`（存在时）、`fdbase-conformance fitout .`（**强制 `PASS Gold`**），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时执行 `fdbase eval run`。
 2. **`deterministic-pack-verify`**：使用隔离临时 Ed25519 密钥对两次打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase fitout verify --require-signature` 与包级 Gold 验房通过 → 翻转 1 字节验证 **硬拒绝**。
-3. **`release-bundle`**（仅 `refs/tags/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式商业交付包 `<slug>-<ver>.fdbpkg` 并校验签名与 `SHA256SUMS.txt`，上传私有 Workflow Artifact 并在 `v*` Tag 上自动发布私有 GitHub Release（仅限组织内部/授权 FDE 下载交付，严禁公开传播）。
+3. **`release-bundle`**（仅 `refs/tags/v*`、`refs/tags/<slug>/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式商业交付包 `<slug>-<ver>.fdbpkg` 并校验签名与唯一校验文件 `<slug>-<ver>.sha256`（单包仓及 `<slug>/v*` Tag 同步产出 `SHA256SUMS.txt`，避免 Monorepo 并发全局 `v*` Tag 文件名冲突），上传私有 Workflow Artifact 并在匹配 Tag 上自动发布私有 GitHub Release（仅限组织内部/授权 FDE 下载交付，严禁公开传播）。
 
 ### 5.1 标准调用示例（`.github/workflows/ci-release.yml`）
 
 ```yaml
 name: Fit-Out CI & Release
 on:
-  push: { branches: [main], tags: ["v*"] }
+  push: { branches: [main], tags: ["v*", "fitout-*/v*"] }
   pull_request: { branches: [main] }
   workflow_dispatch:
 concurrency:
@@ -565,7 +576,7 @@ jobs:
   fitout-ci:
     permissions: { contents: write }
     uses: fdbase/.github/.github/workflows/reusable-fitout-ci.yml@main
-    with: { fitout_slug: "fitout-foreign-trade", core_ref: "main", run_eval: true }
+    with: { fitout_slug: "fitout-foreign-trade", bundle_dir: "fitout-foreign-trade", core_ref: "main", run_eval: true }
     secrets: { FITOUT_SIGNING_KEY: ${{ secrets.FITOUT_SIGNING_KEY }} }
 
   ci-gate:
@@ -588,9 +599,10 @@ jobs:
 | :--- | :--- | :--- | :--- |
 | `with.fitout_slug` | `string` | `""` | 可选；传值时强校验与 `fitout.json` / `fdbase-extension.json` 的 `slug` 严格一致，留空自动读取 `fitout.json` |
 | `with.bundle_dir` | `string` | `"."` | 可选；Fit-Out 包在仓库内的相对子目录（单包仓默认 `"."`，`fdbase/fitouts` Monorepo 传 `"fitout-law-firm"` 等） |
-| `with.core_ref` | `string` | `"main"` | 拉取 `fdbase/fdbase` 编译 `fdbase-conformance` 与 `fdbase` CLI 的分支、Tag 或 Commit SHA |
+| `with.core_ref` | `string` | `"main"` | 拉取 `fdbase/fdbase` 编译 `fdbase-conformance` 与 `fdbase` CLI 的分支、Tag 或 Commit SHA（内置基于 `core/server` tree hash 的编译产物缓存） |
 | `with.run_eval` | `boolean` | `true` | 当仓库存在 `evals/*.yaml`（或 `*.yml`）时执行 `fdbase eval run` |
-| `with.pack_release` | `boolean` | `false` | 设为 `true` 时在非 Tag 分支也产出 `<slug>-<ver>.fdbpkg` + `SHA256SUMS.txt` Artifact（`v*` Tag 自动触发并发布 Release） |
+| `with.pack_release` | `boolean` | `false` | 设为 `true` 时在非 Tag 分支也产出 `<slug>-<ver>.fdbpkg` + `<slug>-<ver>.sha256` Artifact（`v*` 与 `<slug>/v*` Tag 自动触发） |
+| `with.publish_release` | `boolean` | `true` | 设为 `true` 时在匹配 Tag 上自动发布 GitHub Release（设为 `false` 仅上传私有 Workflow Artifact） |
 | `secrets.FITOUT_SIGNING_KEY` | `secret` | 可选 | Base64 编码的 Ed25519 私钥（64 字节私钥或 32 字节种子）；配置后强制 `--require-signature` 验签，未配置则打包未签名确定性归档并发出 Warning |
 
 > **最小权限说明**：调用方工作流顶层保持 `permissions: { contents: read }`，仅在调用 `reusable-fitout-ci.yml` 的 Job 上声明 `permissions: { contents: write }`（用于 `v*` Tag 发布 GitHub Release）。若仓库启用分支 Ruleset，建议额外追加标准 5 行 `CI Gate` 聚合 Job（`needs: [fitout-ci]`、`if: always()`）供 Ruleset 稳定绑定。

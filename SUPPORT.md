@@ -6,7 +6,7 @@ Need help with FDBase? Use the channel that best matches your question:
 | :--- | :--- | :--- |
 | **Documentation & Website** | Quickstart, deployment guides, extension directory & release notes | [fdbase.com](https://fdbase.com) · [learn.fdbase.com](https://learn.fdbase.com) |
 | **Core Architecture & Specs** | Architecture, Fit-Out Standard, Extension Standard, Plugin Constitution & OpenAPI 3.1 | [`fdbase/fdbase/docs`](https://github.com/fdbase/fdbase/tree/main/docs) |
-| **GitHub Discussions** | Usage questions, self-hosting troubleshooting, FDE patterns & early design ideas | [FDBase Discussions](https://github.com/fdbase/fdbase/discussions) |
+| **GitHub Discussions** | Usage questions, self-hosting troubleshooting, FDE patterns & early design ideas | [FDBase Discussions](https://github.com/orgs/fdbase/discussions) |
 | **Issue Trackers** | Reproducible bug reports & scoped feature requests (file under the matching repo) | [github.com/fdbase](https://github.com/fdbase) |
 | **X (Updates & Community)** | Release highlights, architecture notes & founder updates | [`@realchendahuang`](https://x.com/realchendahuang) |
 | **General Contact** | Ecosystem inquiries, partnerships & direct contact | [`hello@fdbase.com`](mailto:hello@fdbase.com) |

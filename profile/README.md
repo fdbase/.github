@@ -2,9 +2,9 @@
 
 <a href="https://fdbase.com">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/fdbase/fdbase/main/brand/fdbase-wordmark-en-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/fdbase/fdbase/main/brand/fdbase-wordmark-en-light.svg">
-    <img alt="FDBase" src="https://raw.githubusercontent.com/fdbase/fdbase/main/brand/fdbase-wordmark-en-light.svg" height="56">
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/fdbase-wordmark-en-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./assets/fdbase-wordmark-en-light.svg">
+    <img alt="FDBase" src="./assets/fdbase-wordmark-en-light.svg" height="56">
   </picture>
 </a>
 
@@ -15,7 +15,7 @@
   <a href="https://box.fdbase.com"><strong>Live Demo</strong></a> &middot;
   <a href="https://learn.fdbase.com"><strong>Learn</strong></a> &middot;
   <a href="https://x.com/realchendahuang"><strong>X (@realchendahuang)</strong></a> &middot;
-  <a href="https://github.com/fdbase/fdbase/discussions"><strong>Discussions</strong></a>
+  <a href="https://github.com/orgs/fdbase/discussions"><strong>Discussions</strong></a>
 </p>
 
 <br />
@@ -69,7 +69,7 @@ Open **`http://localhost:8080`** to explore the Zero-API-Key `/setup` interactiv
 - **Website & Directory**: [fdbase.com](https://fdbase.com)
 - **Live Demo**: [box.fdbase.com](https://box.fdbase.com)
 - **FDE Courses & Guides**: [learn.fdbase.com](https://learn.fdbase.com)
-- **Community Discussions**: [github.com/fdbase/fdbase/discussions](https://github.com/fdbase/fdbase/discussions)
+- **Community Discussions**: [github.com/orgs/fdbase/discussions](https://github.com/orgs/fdbase/discussions)
 - **Follow on X**: [@realchendahuang](https://x.com/realchendahuang)
 - **General Contact**: [hello@fdbase.com](mailto:hello@fdbase.com)
 - **Security Reporting**: [SECURITY.md](https://github.com/fdbase/.github/blob/main/SECURITY.md) · [security@fdbase.com](mailto:security@fdbase.com)

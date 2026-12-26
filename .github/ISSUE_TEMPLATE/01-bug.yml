@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Please search existing issues before opening a new one.
-        **Security vulnerabilities**: Do **not** file public issues — follow [`SECURITY.md`](https://github.com/fdbase/.github/blob/main/SECURITY.md).
+        **Security vulnerabilities**: Do **not** file public issues — follow [SECURITY.md](https://github.com/fdbase/.github/blob/main/SECURITY.md).
         **Privacy**: Redact any API keys, tokens, private keys, or internal credentials before submitting.
 
   - type: textarea

@@ -1,0 +1,534 @@
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+import yaml
+
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+
+
+def extract_heredoc_python(run_script: str) -> str:
+    """Extract the first python3 <<'PY' ... PY block from a workflow step run script."""
+    m = re.search(r"python3\b[^\n]*<<'PY'\n(.*?)\nPY(?:\n|$)", run_script, re.DOTALL)
+    if not m:
+        raise AssertionError("Expected embedded python3 <<'PY' block in workflow step")
+    return m.group(1)
+
+
+def init_temp_git_repo(tmp: Path, files: dict[str, str | bytes]) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+    subprocess.run(["git", "config", "user.email", "test@fdbase.com"], cwd=tmp, check=True)
+    subprocess.run(["git", "config", "user.name", "FDBase Test"], cwd=tmp, check=True)
+    for rel, content in files.items():
+        p = tmp / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            p.write_bytes(content)
+        else:
+            p.write_text(content, encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=tmp, check=True)
+
+
+class TestReusableWorkflowContracts(unittest.TestCase):
+    def test_reusable_workflows_structure_and_hardening(self) -> None:
+        reusables = sorted(WORKFLOWS_DIR.glob("reusable-*.yml"))
+        self.assertGreaterEqual(len(reusables), 5)
+
+        sha_pin_re = re.compile(
+            r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40}$"
+        )
+        errors: list[str] = []
+
+        for wf in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+            triggers = doc.get("on") if "on" in doc else doc.get(True)
+
+            if wf.name.startswith("reusable-"):
+                if not isinstance(triggers, dict) or "workflow_call" not in triggers:
+                    errors.append(f"{wf.name}: missing on.workflow_call trigger")
+                if "permissions" not in doc:
+                    errors.append(f"{wf.name}: missing top-level permissions")
+
+            jobs = doc.get("jobs") or {}
+            if not jobs:
+                errors.append(f"{wf.name}: missing jobs")
+                continue
+
+            for job_id, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                if "uses" not in job and "timeout-minutes" not in job:
+                    errors.append(f"{wf.name}: job '{job_id}' missing timeout-minutes")
+
+                runs_on = job.get("runs-on")
+                labels = runs_on if isinstance(runs_on, list) else ([runs_on] if runs_on else [])
+                for label in labels:
+                    if isinstance(label, str) and re.search(r"self-hosted|mac-mini", label, re.IGNORECASE):
+                        errors.append(f"{wf.name}: job '{job_id}' uses forbidden runner '{label}'")
+
+                for idx, step in enumerate(job.get("steps") or [], start=1):
+                    if not isinstance(step, dict):
+                        continue
+                    uses = step.get("uses")
+                    if isinstance(uses, str):
+                        ref = uses.strip()
+                        if not ref.startswith("./") and not sha_pin_re.match(ref):
+                            errors.append(f"{wf.name}: job '{job_id}' step {idx} unpinned action '{ref}'")
+                        if ref.startswith("actions/checkout@"):
+                            with_cfg = step.get("with") or {}
+                            if with_cfg.get("persist-credentials") is not False:
+                                errors.append(
+                                    f"{wf.name}: job '{job_id}' step {idx} actions/checkout must set persist-credentials: false"
+                                )
+
+        self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_action_shas_match_ci_cd_standard(self) -> None:
+        standard_text = (ROOT / "CI_CD_STANDARD.md").read_text(encoding="utf-8")
+        approved = set(
+            re.findall(
+                r"`([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_./-]+)?@[0-9a-f]{40})`",
+                standard_text,
+            )
+        )
+        self.assertGreaterEqual(len(approved), 10)
+
+        missing: list[str] = []
+        for wf in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+            for job_id, job in (doc.get("jobs") or {}).items():
+                for step in (job or {}).get("steps") or []:
+                    uses = (step or {}).get("uses")
+                    if isinstance(uses, str) and "@" in uses and not uses.startswith("./"):
+                        if uses.strip() not in approved:
+                            missing.append(f"{wf.name} ({job_id}): {uses.strip()} not in CI_CD_STANDARD.md SHA table")
+
+        self.assertEqual(missing, [], "\n".join(missing))
+
+    def test_shellcheck_all_workflow_scripts(self) -> None:
+        if not shutil.which("shellcheck"):
+            self.skipTest("shellcheck is not installed")
+
+        failures: list[str] = []
+        for wf in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+            for job_id, job in (doc.get("jobs") or {}).items():
+                for idx, step in enumerate((job or {}).get("steps") or [], start=1):
+                    run = (step or {}).get("run")
+                    if not isinstance(run, str) or not run.strip():
+                        continue
+                    with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False, encoding="utf-8") as tmp:
+                        tmp.write("#!/usr/bin/env bash\n")
+                        tmp.write(run)
+                        tmp_path = Path(tmp.name)
+                    try:
+                        res = subprocess.run(
+                            ["shellcheck", "-S", "warning", str(tmp_path)],
+                            capture_output=True,
+                            text=True,
+                        )
+                        if res.returncode != 0:
+                            failures.append(
+                                f"{wf.name} job={job_id} step={idx} ({step.get('name', '')}):\n{res.stdout.strip()}"
+                            )
+                    finally:
+                        tmp_path.unlink(missing_ok=True)
+
+        self.assertEqual(failures, [], "\n\n".join(failures))
+
+
+class TestHygieneExecution(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        hygiene_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-hygiene.yml").read_text(encoding="utf-8"))
+        cls.hygiene_script = extract_heredoc_python(hygiene_wf["jobs"]["hygiene"]["steps"][1]["run"])
+
+        fitout_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-fitout-ci.yml").read_text(encoding="utf-8"))
+        fitout_steps = fitout_wf["jobs"]["hygiene-and-conformance"]["steps"]
+        cls.fitout_hygiene_script = extract_heredoc_python(fitout_steps[1]["run"])
+        cls.fitout_meta_script = extract_heredoc_python(fitout_steps[2]["run"])
+
+    def _run_hygiene(self, script: str, files: dict[str, str | bytes]) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            init_temp_git_repo(tmp, files)
+            env = {
+                **os.environ,
+                "CHECK_YAML": "true",
+                "CHECK_JSON": "true",
+                "CHECK_SHA_PINS": "true",
+                "CHECK_SECRETS": "true",
+                "CHECK_LOCAL_PATHS": "true",
+                "FORBID_SELF_HOSTED": "true",
+                "YAML_IGNORE_REGEX": "",
+                "PATH_IGNORE_REGEX": "",
+            }
+            return subprocess.run(
+                ["python3", "-c", script],
+                cwd=tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+
+    def test_hygiene_passes_clean_repo_with_benign_fixtures(self) -> None:
+        benign_files = {
+            "README.md": "Placeholder token " + "sk-" + "ant-xxx" + "123456789012345678901234567890\n",
+            ".env.example": "API_KEY=replace_me\n",
+            "tsconfig.json": "{\n  // JSONC comment allowed\n  \"compilerOptions\": {}\n}\n",
+            "deploy/helm/app/Chart.yaml": "apiVersion: v2\nname: app\nversion: 0.1.0\n",
+            "deploy/helm/app/templates/cm.yaml": "apiVersion: v1\ndata:\n  {{- if .Values.x }}\n  a: b\n  {{- end }}\n",
+            "templates/starter/ontology.yaml": "version: 1\nlabel: \"{{trigger.name}}\"\n",
+            ".github/workflows/ci.yml": (
+                "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+                "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            ),
+            ".github/actions/helper/action.yml": (
+                "name: Helper\nruns:\n  using: composite\n  steps:\n"
+                "    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            ),
+        }
+        for label, script in (("reusable-hygiene", self.hygiene_script), ("reusable-fitout-ci", self.fitout_hygiene_script)):
+            with self.subTest(workflow=label):
+                res = self._run_hygiene(script, benign_files)
+                self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
+
+    def test_hygiene_rejects_modern_secrets_paths_env_and_unpinned_composite_actions(self) -> None:
+        # Dynamically construct synthetic secrets via join so neither source nor bytecode embeds literals.
+        anthropic_tok = "".join(["sk", "-", "ant-api03-", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"])
+        openai_proj_tok = "".join(["sk", "-", "proj-", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"])
+        stripe_live_tok = "".join(["sk", "_", "live_", "51AbCdEfGhIjKlMnOpQrStUvWx"])
+        gh_server_tok = "".join(["ghs", "_", "A1B2C3D4E5F6G7H8I9J0K1L2M3"])
+        google_api_tok = "".join(["AIza", "SyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q"])
+        enc_priv_key = "".join(["-----BEGIN ", "ENCRYPTED PRIVATE KEY-----"])
+        mac_path = "".join(["/Users", "/alice/dev/repo"])
+
+        bad_files = {
+            ".env.local": "SECRET=1\n",
+            "leaks.txt": "\n".join([
+                anthropic_tok,
+                openai_proj_tok,
+                stripe_live_tok,
+                gh_server_tok,
+                google_api_tok,
+                enc_priv_key,
+                mac_path,
+            ]) + "\n",
+            "templates/broken/ontology.yaml": "bad: [unclosed\n",
+            ".github/workflows/bad.yml": (
+                "name: Bad\non: push\njobs:\n  b:\n    runs-on: self-hosted\n"
+                "    steps:\n      - uses: actions/checkout@v4\n"
+            ),
+            ".github/actions/bad/action.yml": (
+                "name: BadAction\nruns:\n  using: composite\n  steps:\n"
+                "    - uses: actions/setup-node@v6\n"
+            ),
+        }
+        for label, script in (("reusable-hygiene", self.hygiene_script), ("reusable-fitout-ci", self.fitout_hygiene_script)):
+            with self.subTest(workflow=label):
+                res = self._run_hygiene(script, bad_files)
+                self.assertNotEqual(res.returncode, 0)
+                stderr = res.stderr
+                self.assertIn("secret-file: tracked env file is forbidden: .env.local", stderr)
+                self.assertIn("leaks.txt:1 matches a high-confidence token pattern", stderr)
+                self.assertIn("leaks.txt:2 matches a high-confidence token pattern", stderr)
+                self.assertIn("leaks.txt:3 matches a high-confidence token pattern", stderr)
+                self.assertIn("leaks.txt:4 matches a high-confidence token pattern", stderr)
+                self.assertIn("leaks.txt:5 matches a high-confidence token pattern", stderr)
+                self.assertIn("private-key: leaks.txt:6", stderr)
+                self.assertIn("local-path: leaks.txt:7", stderr)
+                self.assertIn("yaml-syntax: templates/broken/ontology.yaml", stderr)
+                self.assertIn("forbidden-runner: .github/workflows/bad.yml", stderr)
+                self.assertIn("unpinned-action: .github/workflows/bad.yml", stderr)
+                self.assertIn("unpinned-action: .github/actions/bad/action.yml", stderr)
+
+    def test_fitout_metadata_validation_and_path_traversal_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            gh_out = tmp / "github_output.txt"
+            pack_dir = tmp / "fitout-demo"
+            pack_dir.mkdir()
+            (pack_dir / "fitout.json").write_text(
+                json.dumps({"slug": "fitout-demo", "version": "1.2.3"}), encoding="utf-8"
+            )
+            (pack_dir / "fdbase-extension.json").write_text(
+                json.dumps({"slug": "fitout-demo", "version": "1.2.3", "license": "PROPRIETARY"}),
+                encoding="utf-8",
+            )
+
+            # Valid monorepo bundle_dir succeeds
+            res_ok = subprocess.run(
+                ["python3", "-c", self.fitout_meta_script],
+                cwd=tmp,
+                env={
+                    **os.environ,
+                    "INPUT_FITOUT_SLUG": "fitout-demo",
+                    "INPUT_BUNDLE_DIR": "fitout-demo",
+                    "GITHUB_OUTPUT": str(gh_out),
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
+            self.assertIn("slug=fitout-demo", gh_out.read_text(encoding="utf-8"))
+            self.assertIn("version=1.2.3", gh_out.read_text(encoding="utf-8"))
+
+            # Path traversal bundle_dir is rejected
+            res_escape = subprocess.run(
+                ["python3", "-c", self.fitout_meta_script],
+                cwd=tmp,
+                env={
+                    **os.environ,
+                    "INPUT_FITOUT_SLUG": "",
+                    "INPUT_BUNDLE_DIR": "../outside",
+                    "GITHUB_OUTPUT": str(gh_out),
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_escape.returncode, 0)
+            self.assertIn("escapes repository root", res_escape.stderr)
+
+            # Slug mismatch is rejected
+            res_mismatch = subprocess.run(
+                ["python3", "-c", self.fitout_meta_script],
+                cwd=tmp,
+                env={
+                    **os.environ,
+                    "INPUT_FITOUT_SLUG": "fitout-other",
+                    "INPUT_BUNDLE_DIR": "fitout-demo",
+                    "GITHUB_OUTPUT": str(gh_out),
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_mismatch.returncode, 0)
+            self.assertIn("does not match", res_mismatch.stderr)
+
+
+class TestCommunityHealthAndDocs(unittest.TestCase):
+    def test_required_files_and_license_isolation(self) -> None:
+        self.assertFalse(
+            (ROOT / "COMMERCIAL_LICENSE.md").exists(),
+            "COMMERCIAL_LICENSE.md must live under docs/COMMERCIAL_LICENSE.md (never repo root)",
+        )
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("Apache License", license_text)
+        self.assertIn("Version 2.0", license_text)
+        self.assertNotIn("FDBase Open Source License", license_text)
+
+        required = [
+            "LICENSE",
+            "SECURITY.md",
+            "CONTRIBUTING.md",
+            "CODE_OF_CONDUCT.md",
+            "SUPPORT.md",
+            "TRADEMARK.md",
+            "FUNDING.yml",
+            "CI_CD_STANDARD.md",
+            "README.md",
+            "docs/COMMERCIAL_LICENSE.md",
+            "profile/README.md",
+            "profile/assets/fdbase-wordmark-en-light.svg",
+            "profile/assets/fdbase-wordmark-en-dark.svg",
+            ".github/CODEOWNERS",
+            ".github/dependabot.yml",
+            ".github/PULL_REQUEST_TEMPLATE.md",
+            ".github/ISSUE_TEMPLATE/config.yml",
+            ".github/ISSUE_TEMPLATE/01-bug.yml",
+            ".github/ISSUE_TEMPLATE/02-feature.yml",
+        ]
+        for rel in required:
+            p = ROOT / rel
+            self.assertTrue(p.is_file(), f"Missing required file: {rel}")
+            self.assertGreater(p.stat().st_size, 0, f"Empty required file: {rel}")
+
+    def test_funding_yml_schema(self) -> None:
+        valid_keys = {
+            "github", "patreon", "open_collective", "ko_fi", "tidelift",
+            "community_bridge", "liberapay", "issuehunt", "lfx_crowdfunding",
+            "polar", "buy_me_a_coffee", "thanks_dev", "custom",
+        }
+        doc = yaml.safe_load((ROOT / "FUNDING.yml").read_text(encoding="utf-8"))
+        self.assertIsInstance(doc, dict)
+        self.assertTrue(doc)
+        self.assertEqual(set(doc.keys()) - valid_keys, set())
+        custom = doc.get("custom")
+        if custom is not None:
+            urls = [custom] if isinstance(custom, str) else custom
+            self.assertIsInstance(urls, list)
+            self.assertTrue(1 <= len(urls) <= 4)
+            for u in urls:
+                self.assertIsInstance(u, str)
+                self.assertTrue(u.startswith("https://"), f"FUNDING.yml custom URL must use https://: {u}")
+
+    def test_issue_templates_schema_and_unique_ids(self) -> None:
+        valid_types = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
+        templates = sorted((ROOT / ".github" / "ISSUE_TEMPLATE").glob("*.y*ml"))
+        self.assertGreaterEqual(len(templates), 2)
+
+        for tpl in templates:
+            doc = yaml.safe_load(tpl.read_text(encoding="utf-8"))
+            self.assertIsInstance(doc, dict, f"{tpl.name}: YAML root must be mapping")
+            if tpl.name == "config.yml":
+                links = doc.get("contact_links")
+                self.assertIsInstance(links, list)
+                self.assertTrue(links)
+                for item in links:
+                    for key in ("name", "url", "about"):
+                        self.assertIsInstance(item.get(key), str)
+                        self.assertTrue(item[key].strip())
+                    self.assertTrue(item["url"].startswith("https://"))
+            else:
+                for key in ("name", "description"):
+                    self.assertIsInstance(doc.get(key), str)
+                    self.assertTrue(doc[key].strip())
+                body = doc.get("body")
+                self.assertIsInstance(body, list)
+                self.assertTrue(body)
+                seen_ids: set[str] = set()
+                for field in body:
+                    self.assertIn(field.get("type"), valid_types)
+                    self.assertIsInstance(field.get("attributes"), dict)
+                    fid = field.get("id")
+                    if fid is not None:
+                        self.assertNotIn(fid, seen_ids, f"{tpl.name}: duplicate field id '{fid}'")
+                        seen_ids.add(fid)
+
+    def test_markdown_and_profile_html_assets_and_projected_links(self) -> None:
+        link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
+        fence_re = re.compile(r"^\s*```")
+        # Community health files projected onto other org repos must use absolute URLs.
+        projected_files = {"SECURITY.md", "CONTRIBUTING.md", "CODE_OF_CONDUCT.md", "SUPPORT.md"}
+        errors: list[str] = []
+
+        for md in sorted(ROOT.rglob("*.md")):
+            if ".git" in md.parts or ".dotbox" in md.parts:
+                continue
+            rel_md = md.relative_to(ROOT).as_posix()
+            in_fence = False
+            for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), start=1):
+                if fence_re.match(line):
+                    in_fence = not in_fence
+                    continue
+                if in_fence:
+                    continue
+                for m in link_re.finditer(line):
+                    target = m.group(1)
+                    if target.startswith(("http://", "https://", "mailto:", "#")):
+                        continue
+                    if rel_md in projected_files:
+                        errors.append(
+                            f"{rel_md}:{lineno}: org-projected health file must use absolute URL instead of '{target}'"
+                        )
+                        continue
+                    clean = target.split("#", 1)[0]
+                    if clean and not (md.parent / clean).resolve().exists():
+                        errors.append(f"{rel_md}:{lineno}: broken relative link '{target}'")
+
+        # Validate profile/README.md HTML <source srcset> and <img src> local assets and ban flaky raw.githubusercontent.com hotlinks.
+        profile_md = ROOT / "profile" / "README.md"
+        profile_text = profile_md.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "raw.githubusercontent.com",
+            profile_text,
+            "profile/README.md must not hotlink flaky raw.githubusercontent.com; vendor assets under profile/assets/",
+        )
+        for attr_val in re.findall(r'(?:src|srcset)="([^"]+)"', profile_text):
+            if attr_val.startswith(("http://", "https://")):
+                continue
+            asset = (profile_md.parent / attr_val).resolve()
+            if not asset.is_file() or asset.stat().st_size == 0:
+                errors.append(f"profile/README.md: missing or empty local asset '{attr_val}'")
+
+        # Prevent stale retired repo names in CI_CD_STANDARD.md (DECISIONS #45 unified 8-repo topology).
+        std_text = (ROOT / "CI_CD_STANDARD.md").read_text(encoding="utf-8")
+        for retired in ("open-office-kit", "workspace-suite", "`templates`、`registry`"):
+            if retired in std_text:
+                errors.append(f"CI_CD_STANDARD.md contains retired pre-DECISIONS-#45 repository reference: {retired}")
+
+        self.assertEqual(errors, [], "\n".join(errors))
+
+
+class TestGoAndFitOutWorkflowEdgeCases(unittest.TestCase):
+    def test_go_ci_cgo_zero_full_mode_does_not_invoke_race(self) -> None:
+        go_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-go-ci.yml").read_text(encoding="utf-8"))
+        run_step = go_wf["jobs"]["go-ci"]["steps"][3]["run"]
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            log_file = tmp / "go_calls.log"
+            fake_go = fake_bin / "go"
+            fake_go.write_text(
+                "#!/usr/bin/env bash\n"
+                f'echo "CGO_ENABLED=${{CGO_ENABLED:-unset}} args=$*" >> "{log_file}"\n',
+                encoding="utf-8",
+            )
+            fake_go.chmod(0o755)
+
+            base_env = {
+                **os.environ,
+                "PATH": f"{fake_bin}:{os.environ['PATH']}",
+                "EVENT_NAME": "push",
+                "INPUT_WORKDIR": str(tmp),
+                "INPUT_MODE": "auto",
+                "INPUT_TEST_PACKAGES": "./...",
+                "INPUT_TEST_PARALLEL": "4",
+                "INPUT_RUN_VET": "true",
+                "INPUT_CGO_ENABLED": "0",
+                "INPUT_EXTRA_CMD": "",
+            }
+
+            # 1) cgo-enabled=0 + race=auto on main push: must NOT pass -race under CGO_ENABLED=0
+            res_auto = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_step],
+                env={**base_env, "INPUT_RACE": "auto"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_auto.returncode, 0, msg=res_auto.stderr)
+            calls_auto = log_file.read_text(encoding="utf-8")
+            self.assertIn("CGO_ENABLED=0 args=vet ./...", calls_auto)
+            self.assertIn("CGO_ENABLED=0 args=test -p 4 -count=1 ./...", calls_auto)
+            self.assertNotIn("-race", calls_auto)
+
+            # 2) cgo-enabled=0 + race=true on main push: runs CGO_ENABLED=0 test then CGO_ENABLED=1 -race
+            log_file.unlink()
+            res_true = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_step],
+                env={**base_env, "INPUT_RACE": "true"},
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_true.returncode, 0, msg=res_true.stderr)
+            calls_true = log_file.read_text(encoding="utf-8")
+            self.assertIn("CGO_ENABLED=0 args=test -p 4 -count=1 ./...", calls_true)
+            self.assertIn("CGO_ENABLED=1 args=test -p 4 -race -count=1 ./...", calls_true)
+
+    def test_fitout_release_supports_scoped_monorepo_tags_and_unique_checksums(self) -> None:
+        fitout_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-fitout-ci.yml").read_text(encoding="utf-8"))
+        rel_job = fitout_wf["jobs"]["release-bundle"]
+        self.assertIn("refs/tags/{0}/v", rel_job["if"])
+        self.assertIn("startsWith(github.ref, 'refs/tags/v')", rel_job["if"])
+
+        publish_step = rel_job["steps"][-1]
+        self.assertIn("inputs.publish_release", publish_step["if"])
+        self.assertIn("refs/tags/{0}/v", publish_step["if"])
+
+        pack_step = rel_job["steps"][2]["run"]
+        self.assertIn('sha_file="${FITOUT_SLUG}-${FITOUT_VERSION}.sha256"', pack_step)
+        self.assertIn('tag_ver="${REF_NAME##*/v}"', pack_step)
+
+
+if __name__ == "__main__":
+    unittest.main()

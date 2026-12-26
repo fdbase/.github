@@ -14,7 +14,7 @@ on:
         type: boolean
         default: true
       check-sha-pins:
-        description: "Require 40-char SHA pinning for third-party actions in .github/workflows/"
+        description: "Require 40-char SHA pinning for third-party actions in .github/workflows/ and .github/actions/"
         required: false
         type: boolean
         default: true
@@ -53,6 +53,11 @@ on:
         required: false
         type: string
         default: "main"
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 8
 
 permissions:
   contents: read
@@ -61,9 +66,11 @@ jobs:
   hygiene:
     name: Repo Hygiene & Security Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Run organization hygiene checks
         env:
@@ -104,7 +111,7 @@ jobs:
           yaml_ignore_re = re.compile(yaml_ignore_raw) if yaml_ignore_raw else None
           path_ignore_re = re.compile(path_ignore_raw) if path_ignore_raw else None
 
-          # Build patterns dynamically so this workflow file never triggers itself.
+          # Build patterns dynamically so this reusable workflow never triggers itself.
           LOCAL_PATH_RE = re.compile(
               r"(?:"
               + r"/Users" + r"/[A-Za-z0-9._-]{2,}/"
@@ -113,16 +120,20 @@ jobs:
               + r")"
           )
           PRIVATE_KEY_RE = re.compile(
-              r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----"
+              r"-----BEGIN " + r"(?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----"
           )
           SECRET_TOKEN_RE = re.compile(
               r"\b(?:"
-              + r"ghp" + r"_[A-Za-z0-9]{20,}"
+              + r"gh[pousr]" + r"_[A-Za-z0-9]{20,}"
               + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
-              + r"|" + r"gho" + r"_[A-Za-z0-9]{20,}"
               + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+              + r"|" + r"AIza" + r"[0-9A-Za-z_-]{35}"
               + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
-              + r"|" + r"sk" + r"-(?!ant-xxx|proj-xxx|live-xxx|test-xxx|placeholder)[A-Za-z0-9]{28,}"
+              + r"|" + r"npm" + r"_[A-Za-z0-9]{30,}"
+              + r"|" + r"pypi" + r"-AgEI[A-Za-z0-9_-]{30,}"
+              + r"|" + r"sk" + r"_live_(?!xxx|placeholder|example|dummy|fake)[A-Za-z0-9]{20,}"
+              + r"|" + r"sk" + r"-(?:ant-api\d+-|proj-|svcacct-)(?!xxx|placeholder|example|dummy|fake)[A-Za-z0-9_-]{20,}"
+              + r"|" + r"sk" + r"-(?!ant-|proj-|svcacct-|live-|test-|placeholder|example|dummy|fake)[A-Za-z0-9]{28,}"
               + r")\b"
           )
           SHA_PIN_RE = re.compile(
@@ -139,6 +150,14 @@ jobs:
               ".xlsx", ".docx", ".pptx", ".fdbpkg",
               ".jar", ".keystore", ".jks", ".p12", ".mobileprovision",
           }
+
+          def is_helm_template(rel_path: Path, content: str) -> bool:
+              if "/templates/" not in f"/{rel_path.as_posix()}" or "{{" not in content:
+                  return False
+              for parent in rel_path.parents:
+                  if (parent / "Chart.yaml").is_file() or (parent / "Chart.yml").is_file():
+                      return True
+              return False
 
           tracked = [
               p for p in subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
@@ -203,8 +222,7 @@ jobs:
               if check_yaml and suffix in (".yml", ".yaml"):
                   if yaml_ignore_re and yaml_ignore_re.search(rel):
                       continue
-                  # Skip Helm Go-template YAML files automatically.
-                  if "/templates/" in f"/{rel}" and "{{" in text:
+                  if is_helm_template(path, text):
                       continue
                   try:
                       list(yaml.safe_load_all(text))
@@ -213,13 +231,32 @@ jobs:
                       errors.append(f"yaml-syntax: {rel}: {exc}")
 
               is_workflow = rel.startswith(".github/workflows/") and suffix in (".yml", ".yaml")
-              if is_workflow and (check_sha_pins or forbid_self_hosted):
+              is_composite_action = (
+                  rel.startswith(".github/actions/")
+                  and base in ("action.yml", "action.yaml")
+              )
+              if (is_workflow or is_composite_action) and (check_sha_pins or forbid_self_hosted):
                   try:
                       doc = yaml.safe_load(text) or {}
                   except Exception:
                       continue
                   if not isinstance(doc, dict):
                       continue
+
+                  if is_composite_action and check_sha_pins:
+                      runs = doc.get("runs") or {}
+                      if isinstance(runs, dict):
+                          for idx, step in enumerate(runs.get("steps") or [], start=1):
+                              if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                                  ref = step["uses"].strip()
+                                  uses_checked += 1
+                                  if ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref):
+                                      continue
+                                  errors.append(
+                                      f"unpinned-action: {rel} composite step {idx} uses '{ref}' (must pin to 40-char commit SHA)"
+                                  )
+                      continue
+
                   jobs = doc.get("jobs") or {}
                   if not isinstance(jobs, dict):
                       continue
@@ -282,26 +319,39 @@ jobs:
           git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
           git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
           git -C "${core_dir}" checkout -q FETCH_HEAD
-          echo "CORE_DIR=${core_dir}" >> "${GITHUB_ENV}"
-          echo "CORE_SHA=$(git -C "${core_dir}" rev-parse HEAD)" >> "${GITHUB_ENV}"
+          server_tree="$(git -C "${core_dir}" rev-parse HEAD:server)"
+          gosum_sha="$(sha256sum "${core_dir}/server/go.sum" | awk '{print $1}')"
+          {
+            echo "CORE_DIR=${core_dir}"
+            echo "CORE_SERVER_TREE=${server_tree}"
+            echo "CORE_GOSUM_SHA=${gosum_sha}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Restore compiled fdbase-conformance binary cache
+        id: conf-bin-cache
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fdbase-conformance-bin
+          key: conformance-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SERVER_TREE }}
 
       - name: Setup Go for fdbase-conformance
-        if: ${{ inputs.conformance-manifests != '' }}
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: ${{ inputs.conformance-manifests != '' && steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ env.CORE_DIR }}/server/go.mod
           cache: false
 
       - name: Restore & Save conformance Go cache
-        if: ${{ inputs.conformance-manifests != '' }}
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ inputs.conformance-manifests != '' && steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SHA }}
+          key: conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_GOSUM_SHA }}
           restore-keys: |
-            conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-
+            conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run authoritative fdbase-conformance manifest validation
         if: ${{ inputs.conformance-manifests != '' }}
@@ -311,7 +361,10 @@ jobs:
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
           mkdir -p "${bin_dir}"
-          (cd "${CORE_DIR}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          if [[ ! -x "${bin_dir}/fdbase-conformance" ]]; then
+            (cd "${CORE_DIR}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          fi
+          chmod +x "${bin_dir}/fdbase-conformance"
           python3 - "${bin_dir}/fdbase-conformance" <<'PY'
           import os
           from pathlib import Path

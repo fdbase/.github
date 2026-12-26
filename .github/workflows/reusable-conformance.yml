@@ -49,7 +49,9 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - name: Checkout target repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Shallow fetch public fdbase/fdbase core (anonymous, Private-repo safe)
         env:
@@ -64,25 +66,40 @@ jobs:
           git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
           git -C "${core_dir}" checkout -q FETCH_HEAD
           core_sha="$(git -C "${core_dir}" rev-parse HEAD)"
-          echo "CORE_DIR=${core_dir}" >> "${GITHUB_ENV}"
-          echo "CORE_SHA=${core_sha}" >> "${GITHUB_ENV}"
-          echo "Checked out fdbase/fdbase@${CORE_REF} (${core_sha:0:12})"
+          server_tree="$(git -C "${core_dir}" rev-parse HEAD:server)"
+          gosum_sha="$(sha256sum "${core_dir}/server/go.sum" | awk '{print $1}')"
+          {
+            echo "CORE_DIR=${core_dir}"
+            echo "CORE_SHA=${core_sha}"
+            echo "CORE_SERVER_TREE=${server_tree}"
+            echo "CORE_GOSUM_SHA=${gosum_sha}"
+          } >> "${GITHUB_ENV}"
+          echo "Checked out fdbase/fdbase@${CORE_REF} (${core_sha:0:12}, server-tree=${server_tree:0:12})"
+
+      - name: Restore compiled fdbase-conformance binary cache
+        id: conf-bin-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fdbase-conformance-bin
+          key: conformance-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SERVER_TREE }}
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: ${{ steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ env.CORE_DIR }}/server/go.mod
           cache: false
 
       - name: Restore & Save conformance Go build cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SHA }}
+          key: conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_GOSUM_SHA }}
           restore-keys: |
-            conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-
+            conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build & run authoritative fdbase-conformance
         env:
@@ -95,10 +112,13 @@ jobs:
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
           mkdir -p "${bin_dir}"
-          (
-            cd "${CORE_DIR}/server"
-            go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
-          )
+          if [[ ! -x "${bin_dir}/fdbase-conformance" ]]; then
+            (
+              cd "${CORE_DIR}/server"
+              go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
+            )
+          fi
+          chmod +x "${bin_dir}/fdbase-conformance"
           "${bin_dir}/fdbase-conformance" version
 
           python3 - "${bin_dir}/fdbase-conformance" <<'PY'

@@ -20,180 +20,19 @@ jobs:
     uses: ./.github/workflows/reusable-hygiene.yml
 
   validate-reusables:
-    name: Validate Reusable Workflows & Docs
+    name: Validate Reusable Workflows, Templates, Shell & Docs
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Verify reusable workflows, issue templates & local Markdown links
+      - name: Run deterministic workflow, shellcheck, security & community health test suite
         run: |
           set -euo pipefail
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-          import yaml
-
-          errors: list[str] = []
-          root = Path(".")
-          reusables = sorted((root / ".github" / "workflows").glob("reusable-*.yml"))
-          if not reusables:
-              errors.append("No reusable-*.yml workflows found under .github/workflows/")
-
-          for wf in reusables:
-              doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
-              triggers = doc.get("on") if "on" in doc else doc.get(True)
-              if not isinstance(triggers, dict) or "workflow_call" not in triggers:
-                  errors.append(f"{wf}: missing on.workflow_call trigger")
-              if "permissions" not in doc:
-                  errors.append(f"{wf}: missing top-level permissions")
-              jobs = doc.get("jobs") or {}
-              if not jobs:
-                  errors.append(f"{wf}: missing jobs")
-              for job_id, job in jobs.items():
-                  if "timeout-minutes" not in job:
-                      errors.append(f"{wf}: job '{job_id}' missing timeout-minutes")
-
-          # Validate required org community health files, license root isolation, FUNDING.yml, and YAML Issue Templates.
-          if (root / "COMMERCIAL_LICENSE.md").exists():
-              errors.append(
-                  "COMMERCIAL_LICENSE.md must live under docs/COMMERCIAL_LICENSE.md (never at repo root) "
-                  "to prevent default community health projection onto pure Apache-2.0 ecosystem repos"
-              )
-
-          required_health_files = [
-              "SECURITY.md",
-              "CONTRIBUTING.md",
-              "CODE_OF_CONDUCT.md",
-              "SUPPORT.md",
-              "TRADEMARK.md",
-              "FUNDING.yml",
-              "docs/COMMERCIAL_LICENSE.md",
-              ".github/PULL_REQUEST_TEMPLATE.md",
-              ".github/ISSUE_TEMPLATE/config.yml",
-          ]
-          for rel in required_health_files:
-              if not (root / rel).is_file():
-                  errors.append(f"missing required org community health file: {rel}")
-
-          funding_path = root / "FUNDING.yml"
-          if funding_path.is_file():
-              valid_funding_keys = {
-                  "github",
-                  "patreon",
-                  "open_collective",
-                  "ko_fi",
-                  "tidelift",
-                  "community_bridge",
-                  "liberapay",
-                  "issuehunt",
-                  "lfx_crowdfunding",
-                  "polar",
-                  "buy_me_a_coffee",
-                  "thanks_dev",
-                  "custom",
-              }
-              try:
-                  funding_doc = yaml.safe_load(funding_path.read_text(encoding="utf-8"))
-              except Exception as exc:
-                  errors.append(f"FUNDING.yml: invalid YAML syntax: {exc}")
-                  funding_doc = None
-              if funding_doc is not None:
-                  if not isinstance(funding_doc, dict) or not funding_doc:
-                      errors.append("FUNDING.yml: YAML root must be a non-empty mapping")
-                  else:
-                      unknown_keys = sorted(set(funding_doc.keys()) - valid_funding_keys)
-                      if unknown_keys:
-                          errors.append(f"FUNDING.yml: unsupported keys: {', '.join(unknown_keys)}")
-                      if "custom" in funding_doc:
-                          custom_val = funding_doc["custom"]
-                          custom_urls = [custom_val] if isinstance(custom_val, str) else custom_val
-                          if not isinstance(custom_urls, list) or not (1 <= len(custom_urls) <= 4):
-                              errors.append("FUNDING.yml: 'custom' must be a URL string or a list of 1..4 URLs")
-                          else:
-                              for idx, url in enumerate(custom_urls, start=1):
-                                  if not isinstance(url, str) or not url.startswith(("https://", "http://")):
-                                      errors.append(f"FUNDING.yml: custom[{idx}] must be a valid http(s) URL")
-
-          valid_form_types = {"markdown", "textarea", "input", "dropdown", "checkboxes"}
-          issue_templates = sorted((root / ".github" / "ISSUE_TEMPLATE").glob("*.y*ml"))
-          if len(issue_templates) < 2:
-              errors.append("Expected config.yml plus at least one YAML Issue Form under .github/ISSUE_TEMPLATE/")
-
-          for tpl in issue_templates:
-              doc = yaml.safe_load(tpl.read_text(encoding="utf-8"))
-              if not isinstance(doc, dict):
-                  errors.append(f"{tpl}: YAML root must be a mapping")
-                  continue
-              if tpl.name == "config.yml":
-                  links = doc.get("contact_links")
-                  if not isinstance(links, list) or not links:
-                      errors.append(f"{tpl}: contact_links must be a non-empty list")
-                  else:
-                      for idx, item in enumerate(links, start=1):
-                          if not isinstance(item, dict):
-                              errors.append(f"{tpl}: contact_links[{idx}] must be a mapping")
-                              continue
-                          for key in ("name", "url", "about"):
-                              if not isinstance(item.get(key), str) or not item[key].strip():
-                                  errors.append(f"{tpl}: contact_links[{idx}] missing non-empty '{key}'")
-              else:
-                  for key in ("name", "description"):
-                      if not isinstance(doc.get(key), str) or not doc[key].strip():
-                          errors.append(f"{tpl}: missing non-empty '{key}'")
-                  body = doc.get("body")
-                  if not isinstance(body, list) or not body:
-                      errors.append(f"{tpl}: 'body' must be a non-empty list")
-                  else:
-                      for idx, field in enumerate(body, start=1):
-                          if not isinstance(field, dict):
-                              errors.append(f"{tpl}: body[{idx}] must be a mapping")
-                              continue
-                          ftype = field.get("type")
-                          if ftype not in valid_form_types:
-                              errors.append(f"{tpl}: body[{idx}] invalid type '{ftype}'")
-                          if not isinstance(field.get("attributes"), dict):
-                              errors.append(f"{tpl}: body[{idx}] missing 'attributes' mapping")
-
-          # Check relative Markdown links in tracked .md files (outside code blocks).
-          link_re = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)")
-          fence_re = re.compile(r"^\s*```")
-          md_count = 0
-          for md in sorted(root.rglob("*.md")):
-              if ".git" in md.parts:
-                  continue
-              md_count += 1
-              in_fence = False
-              for lineno, line in enumerate(md.read_text(encoding="utf-8").splitlines(), start=1):
-                  if fence_re.match(line):
-                      in_fence = not in_fence
-                      continue
-                  if in_fence:
-                      continue
-                  for m in link_re.finditer(line):
-                      target = m.group(1)
-                      if target.startswith(("http://", "https://", "mailto:", "#")):
-                          continue
-                      clean = target.split("#", 1)[0]
-                      if not clean:
-                          continue
-                      resolved = (md.parent / clean).resolve()
-                      if not resolved.exists():
-                          errors.append(f"{md}:{lineno}: broken relative link '{target}'")
-
-          if errors:
-              print("FAIL: reusable workflow / template / docs validation failed:", file=sys.stderr)
-              for err in errors:
-                  print(f"  - {err}", file=sys.stderr)
-              sys.exit(1)
-
-          print(
-              f"PASS: validated {len(reusables)} reusable workflows, "
-              f"FUNDING.yml, {len(issue_templates)} issue templates, and {md_count} Markdown files"
-          )
-          PY
+          python3 -m unittest discover -s tests -v
 
   ci-gate:
     name: CI Gate

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For open-ended architecture brainstorming or general questions, please start in [GitHub Discussions](https://github.com/fdbase/fdbase/discussions).
+        For open-ended architecture brainstorming or general questions, please start in [GitHub Discussions](https://github.com/orgs/fdbase/discussions).
 
   - type: textarea
     id: problem

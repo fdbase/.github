@@ -70,16 +70,18 @@ jobs:
     env:
       NODE_OPTIONS: ${{ inputs.node-options }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ inputs.pnpm-version }}
 
       - name: Setup Node.js (with pnpm lockfile cache)
         if: ${{ hashFiles(inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory)) != '' }}
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: pnpm
@@ -87,7 +89,7 @@ jobs:
 
       - name: Setup Node.js (zero-lockfile workspace)
         if: ${{ hashFiles(inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory)) == '' }}
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
 
@@ -161,26 +163,39 @@ jobs:
           git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
           git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
           git -C "${core_dir}" checkout -q FETCH_HEAD
-          echo "CORE_DIR=${core_dir}" >> "${GITHUB_ENV}"
-          echo "CORE_SHA=$(git -C "${core_dir}" rev-parse HEAD)" >> "${GITHUB_ENV}"
+          server_tree="$(git -C "${core_dir}" rev-parse HEAD:server)"
+          gosum_sha="$(sha256sum "${core_dir}/server/go.sum" | awk '{print $1}')"
+          {
+            echo "CORE_DIR=${core_dir}"
+            echo "CORE_SERVER_TREE=${server_tree}"
+            echo "CORE_GOSUM_SHA=${gosum_sha}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Restore compiled fdbase-conformance binary cache
+        id: conf-bin-cache
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fdbase-conformance-bin
+          key: conformance-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SERVER_TREE }}
 
       - name: Setup Go for fdbase-conformance
-        if: ${{ inputs.conformance-manifests != '' }}
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: ${{ inputs.conformance-manifests != '' && steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ env.CORE_DIR }}/server/go.mod
           cache: false
 
       - name: Restore & Save conformance Go cache
-        if: ${{ inputs.conformance-manifests != '' }}
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: ${{ inputs.conformance-manifests != '' && steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SHA }}
+          key: conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_GOSUM_SHA }}
           restore-keys: |
-            conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-
+            conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Run authoritative fdbase-conformance manifest validation
         if: ${{ inputs.conformance-manifests != '' }}
@@ -190,7 +205,10 @@ jobs:
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
           mkdir -p "${bin_dir}"
-          (cd "${CORE_DIR}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          if [[ ! -x "${bin_dir}/fdbase-conformance" ]]; then
+            (cd "${CORE_DIR}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          fi
+          chmod +x "${bin_dir}/fdbase-conformance"
           python3 - "${bin_dir}/fdbase-conformance" <<'PY'
           import os
           from pathlib import Path
