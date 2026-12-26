@@ -69,7 +69,7 @@ jobs:
 
 ### 2.4 权威扩展与本体一致性门禁 (`reusable-conformance.yml`)
 
-供任何插件、模板或索引仓库（`fdbase/plugins`、`fdbase/templates`、`fdbase/registry` 等）一键调用主仓 `fdbase-conformance` 校验全部 `fdbase-extension.json` 与 `ontology.yaml`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
+供生态仓库（如 `fdbase/plugins` 及第三方插件/模板仓）一键调用主仓 `fdbase-conformance` 校验全部 `fdbase-extension.json` 与 `ontology.yaml`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
 
 ```yaml
 jobs:
