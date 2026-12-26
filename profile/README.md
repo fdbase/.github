@@ -61,10 +61,7 @@ Open **`http://localhost:8080`** to explore the Zero-API-Key `/setup` interactiv
 | [`fdbase/desktop`](https://github.com/fdbase/desktop) | Cross-platform desktop app (Electron thin shell + Rust edge local compute daemon) |
 | [`fdbase/ios`](https://github.com/fdbase/ios) | Pure-native iOS client (Swift 6 + SwiftUI) with native 14+9 L1 Tone IR |
 | [`fdbase/android`](https://github.com/fdbase/android) | Pure-native Android client (Kotlin 2 + Jetpack Compose) with native 14+9 L1 Tone IR |
-| [`fdbase/open-office-kit`](https://github.com/fdbase/open-office-kit) | Host-agnostic pure Apache-2.0 foundation for `fdb.docir/v2`, Block-Anchored Markdown, OOXML conversion, and Suite SDK |
-| [`fdbase/plugins`](https://github.com/fdbase/plugins) | 53 official pure Apache-2.0 plugins: collaborative workspace suite (`calendar`, `projects`, `hub-chat`, `meetings`), IM channels, KB/cloud/PM connectors, Office suite, local ASR & Tier D runtimes |
-| [`fdbase/templates`](https://github.com/fdbase/templates) | Official zero-code industry fit-out templates and Tone UI themes |
-| [`fdbase/registry`](https://github.com/fdbase/registry) | Ed25519-signed extension, template, and theme registry index |
+| [`fdbase/plugins`](https://github.com/fdbase/plugins) | Unified pure Apache-2.0 official ecosystem: 53 plugins (Workspace Suite, IM channels, KB/cloud/PM connectors, Office suite, ASR & Tier D runtimes), `officekit/` (`fdb.docir/v2` + OOXML converter), zero-code `templates/` & `themes/`, and Ed25519-signed `registry/` |
 | [`fdbase/site`](https://github.com/fdbase/site) | Official website (`fdbase.com`) and release / registry edge gateway |
 
 ## Links & Community
