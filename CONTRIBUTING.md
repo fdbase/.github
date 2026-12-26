@@ -6,9 +6,9 @@ Thank you for contributing to [`github.com/fdbase`](https://github.com/fdbase)! 
 
 FDBase repositories follow a clear tiered licensing model owned by **Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司)**:
 
-- **Core & Clients (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](COMMERCIAL_LICENSE.md)).
-- **Ecosystem SDKs, Plugins, Templates & Registry (`server/pkg/extsdk`, `sdk/*`, `fdbase/plugins`, `fdbase/templates`, `fdbase/registry`)**: pure **Apache License 2.0**.
-- **Website & Brand Assets (`fdbase/site`)**: **All Rights Reserved**.
+- **Core & Clients (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](https://github.com/fdbase/.github/blob/main/docs/COMMERCIAL_LICENSE.md)).
+- **Ecosystem SDKs, Office Engine Kit, Workspace Suite, Plugins, Templates & Registry (`server/pkg/extsdk`, `sdk/*`, `fdbase/open-office-kit`, `fdbase/workspace-suite`, `fdbase/plugins`, `fdbase/templates`, `fdbase/registry`)**: pure **Apache License 2.0** (governed strictly by standard Apache-2.0 with zero commercial additional conditions).
+- **Website, Brand Assets & Commercial Fit-Out Showrooms (`fdbase/site`, private `fdbase/fitout-*`)**: **All Rights Reserved / Proprietary**.
 
 By submitting a Pull Request or Contribution to any FDBase repository, you agree to the repository's `LICENSE` (including its Contributor Terms) and [TRADEMARK.md](TRADEMARK.md).
 

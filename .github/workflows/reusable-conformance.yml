@@ -1,0 +1,168 @@
+name: Reusable Extension & Ontology Conformance
+
+on:
+  workflow_call:
+    inputs:
+      manifest-glob:
+        description: "Glob pattern(s) (comma, space, or newline separated) for fdbase-extension.json files"
+        required: false
+        type: string
+        default: "**/fdbase-extension.json"
+      ontology-glob:
+        description: "Glob pattern(s) for ontology.yaml files when check-ontology is true"
+        required: false
+        type: string
+        default: "**/ontology.yaml"
+      check-ontology:
+        description: "Run fdbase-conformance ontology on matched ontology-glob files"
+        required: false
+        type: boolean
+        default: true
+      exclude-regex:
+        description: "Regex for paths excluded from glob discovery"
+        required: false
+        type: string
+        default: "(^|/)(node_modules|vendor|dist|\\.git|_core_conformance)/"
+      require-match:
+        description: "Fail closed if zero fdbase-extension.json files match manifest-glob"
+        required: false
+        type: boolean
+        default: true
+      core-ref:
+        description: "Git ref (branch, tag, or commit SHA) of fdbase/fdbase used to build fdbase-conformance"
+        required: false
+        type: string
+        default: "main"
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: Authoritative fdbase-conformance Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Shallow fetch public fdbase/fdbase core (anonymous, Private-repo safe)
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+        run: |
+          set -euo pipefail
+          core_dir="${RUNNER_TEMP}/fdbase-core"
+          rm -rf "${core_dir}"
+          mkdir -p "${core_dir}"
+          git -C "${core_dir}" init -q
+          git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C "${core_dir}" checkout -q FETCH_HEAD
+          core_sha="$(git -C "${core_dir}" rev-parse HEAD)"
+          echo "CORE_DIR=${core_dir}" >> "${GITHUB_ENV}"
+          echo "CORE_SHA=${core_sha}" >> "${GITHUB_ENV}"
+          echo "Checked out fdbase/fdbase@${CORE_REF} (${core_sha:0:12})"
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: ${{ env.CORE_DIR }}/server/go.mod
+          cache: false
+
+      - name: Restore & Save conformance Go build cache
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SHA }}
+          restore-keys: |
+            conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build & run authoritative fdbase-conformance
+        env:
+          MANIFEST_GLOB: ${{ inputs.manifest-glob }}
+          ONTOLOGY_GLOB: ${{ inputs.ontology-glob }}
+          CHECK_ONTOLOGY: ${{ inputs.check-ontology }}
+          EXCLUDE_REGEX: ${{ inputs.exclude-regex }}
+          REQUIRE_MATCH: ${{ inputs.require-match }}
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
+          mkdir -p "${bin_dir}"
+          (
+            cd "${CORE_DIR}/server"
+            go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
+          )
+          "${bin_dir}/fdbase-conformance" version
+
+          python3 - "${bin_dir}/fdbase-conformance" <<'PY'
+          from __future__ import annotations
+
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          bin_path = sys.argv[1]
+          root = Path(".")
+          exclude_raw = os.environ.get("EXCLUDE_REGEX", "").strip()
+          exclude_re = re.compile(exclude_raw) if exclude_raw else None
+          require_match = os.environ.get("REQUIRE_MATCH", "true").strip().lower() == "true"
+          check_ontology = os.environ.get("CHECK_ONTOLOGY", "true").strip().lower() == "true"
+
+          def resolve_globs(raw: str) -> list[Path]:
+              tokens = [t.strip() for t in re.split(r"[,\n\s]+", raw) if t.strip()]
+              found: set[Path] = set()
+              for pattern in tokens:
+                  for candidate in root.glob(pattern):
+                      if not candidate.is_file():
+                          continue
+                      rel = candidate.as_posix()
+                      if exclude_re and exclude_re.search(rel):
+                          continue
+                      found.add(candidate)
+              return sorted(found, key=lambda p: p.as_posix())
+
+          manifests = resolve_globs(os.environ.get("MANIFEST_GLOB", ""))
+          if require_match and not manifests:
+              print("ERROR: zero fdbase-extension.json manifests matched manifest-glob", file=sys.stderr)
+              sys.exit(1)
+
+          failures: list[str] = []
+          for mf in manifests:
+              res = subprocess.run([bin_path, "manifest", mf.as_posix()], text=True, capture_output=True)
+              if res.returncode != 0:
+                  msg = (res.stderr or res.stdout).strip()
+                  failures.append(f"manifest {mf.as_posix()}: {msg}")
+              else:
+                  print(f"PASS [manifest]: {mf.as_posix()}")
+
+          ontologies: list[Path] = []
+          if check_ontology and os.environ.get("ONTOLOGY_GLOB", "").strip():
+              ontologies = resolve_globs(os.environ["ONTOLOGY_GLOB"])
+              for ont in ontologies:
+                  res = subprocess.run([bin_path, "ontology", ont.as_posix()], text=True, capture_output=True)
+                  if res.returncode != 0:
+                      msg = (res.stderr or res.stdout).strip()
+                      failures.append(f"ontology {ont.as_posix()}: {msg}")
+                  else:
+                      print(f"PASS [ontology]: {ont.as_posix()}")
+
+          if failures:
+              print(f"FAIL: {len(failures)} conformance violation(s):", file=sys.stderr)
+              for f in failures:
+                  print(f"  - {f}", file=sys.stderr)
+              sys.exit(1)
+
+          print(
+              f"PASS: authoritative fdbase-conformance verified "
+              f"(manifests={len(manifests)}, ontologies={len(ontologies)})"
+          )
+          PY

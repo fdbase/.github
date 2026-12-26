@@ -8,6 +8,11 @@ on:
         required: false
         type: boolean
         default: true
+      check-json:
+        description: "Validate syntax of tracked strict JSON files (automatically skips tsconfig*.json and *.jsonc)"
+        required: false
+        type: boolean
+        default: true
       check-sha-pins:
         description: "Require 40-char SHA pinning for third-party actions in .github/workflows/"
         required: false
@@ -38,6 +43,16 @@ on:
         required: false
         type: string
         default: ""
+      conformance-manifests:
+        description: "Optional glob(s) (e.g. '**/fdbase-extension.json') to validate with authoritative fdbase-conformance manifest"
+        required: false
+        type: string
+        default: ""
+      core-ref:
+        description: "Git ref of fdbase/fdbase used when conformance-manifests is non-empty"
+        required: false
+        type: string
+        default: "main"
 
 permissions:
   contents: read
@@ -46,13 +61,14 @@ jobs:
   hygiene:
     name: Repo Hygiene & Security Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Run organization hygiene checks
         env:
           CHECK_YAML: ${{ inputs.check-yaml }}
+          CHECK_JSON: ${{ inputs.check-json }}
           CHECK_SHA_PINS: ${{ inputs.check-sha-pins }}
           CHECK_SECRETS: ${{ inputs.check-secrets }}
           CHECK_LOCAL_PATHS: ${{ inputs.check-local-paths }}
@@ -67,6 +83,7 @@ jobs:
           python3 - <<'PY'
           from __future__ import annotations
 
+          import json
           import os
           from pathlib import Path
           import re
@@ -77,6 +94,7 @@ jobs:
               return os.environ.get(name, "true").strip().lower() == "true"
 
           check_yaml = is_true("CHECK_YAML")
+          check_json = is_true("CHECK_JSON")
           check_sha_pins = is_true("CHECK_SHA_PINS")
           check_secrets = is_true("CHECK_SECRETS")
           check_local_paths = is_true("CHECK_LOCAL_PATHS")
@@ -118,6 +136,7 @@ jobs:
               ".png", ".icns", ".ico", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
               ".woff", ".woff2", ".ttf", ".otf", ".zip", ".gz", ".tar", ".tgz",
               ".dmg", ".exe", ".dll", ".so", ".dylib", ".wasm", ".bin", ".pdf",
+              ".xlsx", ".docx", ".pptx", ".fdbpkg",
               ".jar", ".keystore", ".jks", ".p12", ".mobileprovision",
           }
 
@@ -128,6 +147,7 @@ jobs:
 
           errors: list[str] = []
           scanned_text = 0
+          json_checked = 0
           yaml_checked = 0
           uses_checked = 0
 
@@ -170,6 +190,15 @@ jobs:
                           errors.append(f"private-key: {rel}:{lineno} contains a private key header")
                       if check_secrets and SECRET_TOKEN_RE.search(line):
                           errors.append(f"secret-token: {rel}:{lineno} matches a high-confidence token pattern")
+
+              if check_json and suffix == ".json":
+                  lower_base = base.lower()
+                  if not lower_base.startswith("tsconfig") and "/.vscode/" not in f"/{rel}":
+                      try:
+                          json.loads(text)
+                          json_checked += 1
+                      except Exception as exc:
+                          errors.append(f"json-syntax: {rel}: {exc}")
 
               if check_yaml and suffix in (".yml", ".yaml"):
                   if yaml_ignore_re and yaml_ignore_re.search(rel):
@@ -236,6 +265,71 @@ jobs:
 
           print(
               f"PASS: hygiene gate succeeded "
-              f"(text_files={scanned_text}, yaml_files={yaml_checked}, action_refs={uses_checked})"
+              f"(text_files={scanned_text}, json_files={json_checked}, yaml_files={yaml_checked}, action_refs={uses_checked})"
           )
+          PY
+
+      - name: Shallow fetch fdbase/fdbase core for manifest conformance
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+        run: |
+          set -euo pipefail
+          core_dir="${RUNNER_TEMP}/fdbase-core"
+          rm -rf "${core_dir}"
+          mkdir -p "${core_dir}"
+          git -C "${core_dir}" init -q
+          git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C "${core_dir}" checkout -q FETCH_HEAD
+          echo "CORE_DIR=${core_dir}" >> "${GITHUB_ENV}"
+          echo "CORE_SHA=$(git -C "${core_dir}" rev-parse HEAD)" >> "${GITHUB_ENV}"
+
+      - name: Setup Go for fdbase-conformance
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: ${{ env.CORE_DIR }}/server/go.mod
+          cache: false
+
+      - name: Restore & Save conformance Go cache
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SHA }}
+          restore-keys: |
+            conformance-go-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run authoritative fdbase-conformance manifest validation
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          MANIFEST_GLOB: ${{ inputs.conformance-manifests }}
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
+          mkdir -p "${bin_dir}"
+          (cd "${CORE_DIR}/server" && go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance)
+          python3 - "${bin_dir}/fdbase-conformance" <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          bin_path = sys.argv[1]
+          exclude_re = re.compile(r"(^|/)(node_modules|vendor|dist|\.git)/")
+          tokens = [t.strip() for t in re.split(r"[,\n\s]+", os.environ["MANIFEST_GLOB"]) if t.strip()]
+          found = sorted({
+              p for pat in tokens for p in Path(".").glob(pat)
+              if p.is_file() and not exclude_re.search(p.as_posix())
+          }, key=lambda p: p.as_posix())
+          if not found:
+              print("ERROR: zero manifests matched conformance-manifests", file=sys.stderr)
+              sys.exit(1)
+          for mf in found:
+              subprocess.run([bin_path, "manifest", mf.as_posix()], check=True)
+              print(f"PASS [manifest]: {mf.as_posix()}")
           PY
