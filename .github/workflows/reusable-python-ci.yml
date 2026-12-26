@@ -1,0 +1,103 @@
+name: Reusable Python CI
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: "Directory containing Python project files"
+        required: false
+        type: string
+        default: "."
+      python-version:
+        description: "Python version to install"
+        required: false
+        type: string
+        default: "3.12"
+      install-command:
+        description: "Optional install command (if empty and requirements.txt exists, runs python3 -m pip install -r requirements.txt)"
+        required: false
+        type: string
+        default: ""
+      lint-command:
+        description: "Optional lint command run inside working-directory"
+        required: false
+        type: string
+        default: ""
+      test-command:
+        description: "Test command run inside working-directory"
+        required: false
+        type: string
+        default: "python3 -m unittest discover -s tests -v"
+      cache:
+        description: "Dependency cache mode for actions/setup-python (e.g. 'pip', or '' to disable)"
+        required: false
+        type: string
+        default: "pip"
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  python-ci:
+    name: Python CI (${{ inputs.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python (with cache)
+        if: ${{ inputs.cache != '' && hashFiles('**/requirements*.txt', '**/pyproject.toml') != '' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+          cache: ${{ inputs.cache }}
+
+      - name: Setup Python (without cache)
+        if: ${{ inputs.cache == '' || hashFiles('**/requirements*.txt', '**/pyproject.toml') == '' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Run Python install, lint & tests
+        env:
+          INPUT_WORKDIR: ${{ inputs.working-directory }}
+          INPUT_PYTHON_VERSION: ${{ inputs.python-version }}
+          INPUT_INSTALL_CMD: ${{ inputs.install-command }}
+          INPUT_LINT_CMD: ${{ inputs.lint-command }}
+          INPUT_TEST_CMD: ${{ inputs.test-command }}
+        run: |
+          set -euo pipefail
+          cd "${INPUT_WORKDIR}"
+
+          if [[ -n "${INPUT_INSTALL_CMD}" ]]; then
+            echo "=== Running install-command ==="
+            bash -euo pipefail -c "${INPUT_INSTALL_CMD}"
+          elif [[ -f "requirements.txt" ]]; then
+            echo "=== Installing requirements.txt ==="
+            python3 -m pip install -r requirements.txt
+          fi
+
+          if [[ -n "${INPUT_LINT_CMD}" ]]; then
+            echo "=== Running lint-command ==="
+            bash -euo pipefail -c "${INPUT_LINT_CMD}"
+          fi
+
+          if [[ -n "${INPUT_TEST_CMD}" ]]; then
+            echo "=== Running test-command ==="
+            bash -euo pipefail -c "${INPUT_TEST_CMD}"
+          fi
+
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Reusable Python CI"
+              echo ""
+              echo "- **Python**: \`${INPUT_PYTHON_VERSION}\` · **Workdir**: \`${INPUT_WORKDIR}\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
