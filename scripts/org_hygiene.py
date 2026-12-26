@@ -33,7 +33,7 @@ SECRET_TOKEN_RE = re.compile(
     r"\b(?:"
     + r"gh[pousr]" + r"_[A-Za-z0-9]{20,}"
     + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
-    + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+    + r"|" + r"AKIA" + r"(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}"
     + r"|" + r"AIza" + r"[0-9A-Za-z_-]{35}"
     + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
     + r"|" + r"npm" + r"_[A-Za-z0-9]{30,}"

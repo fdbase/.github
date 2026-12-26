@@ -33,6 +33,11 @@ on:
         required: false
         type: boolean
         default: true
+      check-workflow-security:
+        description: "Reject untrusted GitHub context script injection in run:, permissions: write-all, and missing timeout-minutes"
+        required: false
+        type: boolean
+        default: true
       yaml-ignore-regex:
         description: "Optional regex for YAML paths skipped during strict YAML parsing"
         required: false
@@ -80,11 +85,12 @@ jobs:
           CHECK_SECRETS: ${{ inputs.check-secrets }}
           CHECK_LOCAL_PATHS: ${{ inputs.check-local-paths }}
           FORBID_SELF_HOSTED: ${{ inputs.forbid-self-hosted }}
+          CHECK_WORKFLOW_SECURITY: ${{ inputs.check-workflow-security }}
           YAML_IGNORE_REGEX: ${{ inputs.yaml-ignore-regex }}
           PATH_IGNORE_REGEX: ${{ inputs.path-ignore-regex }}
         run: |
           set -euo pipefail
-          if [[ "${CHECK_YAML}" == "true" || "${CHECK_SHA_PINS}" == "true" || "${FORBID_SELF_HOSTED}" == "true" ]]; then
+          if [[ "${CHECK_YAML}" == "true" || "${CHECK_SHA_PINS}" == "true" || "${FORBID_SELF_HOSTED}" == "true" || "${CHECK_WORKFLOW_SECURITY}" == "true" ]]; then
             python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
           fi
           python3 - <<'PY'
@@ -106,6 +112,7 @@ jobs:
           check_secrets = is_true("CHECK_SECRETS")
           check_local_paths = is_true("CHECK_LOCAL_PATHS")
           forbid_self_hosted = is_true("FORBID_SELF_HOSTED")
+          check_workflow_security = is_true("CHECK_WORKFLOW_SECURITY")
           yaml_ignore_raw = os.environ.get("YAML_IGNORE_REGEX", "").strip()
           path_ignore_raw = os.environ.get("PATH_IGNORE_REGEX", "").strip()
           yaml_ignore_re = re.compile(yaml_ignore_raw) if yaml_ignore_raw else None
@@ -126,7 +133,7 @@ jobs:
               r"\b(?:"
               + r"gh[pousr]" + r"_[A-Za-z0-9]{20,}"
               + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
-              + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+              + r"|" + r"AKIA" + r"(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}"
               + r"|" + r"AIza" + r"[0-9A-Za-z_-]{35}"
               + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
               + r"|" + r"npm" + r"_[A-Za-z0-9]{30,}"
@@ -141,6 +148,21 @@ jobs:
           )
           ORG_REUSABLE_RE = re.compile(
               r"^fdbase/\.github/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@(?:main|[0-9a-f]{40})$"
+          )
+          UNTRUSTED_EXPR_RE = re.compile(
+              r"\$\{\{\s*(?:"
+              + r"github\.head_ref"
+              + r"|github\.event\.(?:"
+              + r"issue\.(?:title|body)"
+              + r"|pull_request\.(?:title|body|head\.ref|head\.label)"
+              + r"|comment\.body"
+              + r"|review\.body"
+              + r"|review_comment\.body"
+              + r"|discussion\.(?:title|body)"
+              + r"|head_commit\.(?:message|author\.(?:name|email))"
+              + r"|commits\[[^\]]+\]\.(?:message|author\.(?:name|email))"
+              + r")"
+              + r")\s*\}\}"
           )
           ALLOWED_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist", ".ci")
           BINARY_SUFFIXES = {
@@ -170,7 +192,7 @@ jobs:
           yaml_checked = 0
           uses_checked = 0
 
-          if check_yaml or check_sha_pins or forbid_self_hosted:
+          if check_yaml or check_sha_pins or forbid_self_hosted or check_workflow_security:
               import yaml  # type: ignore
 
           for rel in tracked:
@@ -235,7 +257,9 @@ jobs:
                   rel.startswith(".github/actions/")
                   and base in ("action.yml", "action.yaml")
               )
-              if (is_workflow or is_composite_action) and (check_sha_pins or forbid_self_hosted):
+              if (is_workflow or is_composite_action) and (
+                  check_sha_pins or forbid_self_hosted or check_workflow_security
+              ):
                   try:
                       doc = yaml.safe_load(text) or {}
                   except Exception:
@@ -243,19 +267,28 @@ jobs:
                   if not isinstance(doc, dict):
                       continue
 
-                  if is_composite_action and check_sha_pins:
+                  if is_composite_action:
                       runs = doc.get("runs") or {}
                       if isinstance(runs, dict):
                           for idx, step in enumerate(runs.get("steps") or [], start=1):
-                              if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                              if not isinstance(step, dict):
+                                  continue
+                              if check_sha_pins and isinstance(step.get("uses"), str):
                                   ref = step["uses"].strip()
                                   uses_checked += 1
-                                  if ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref):
-                                      continue
-                                  errors.append(
-                                      f"unpinned-action: {rel} composite step {idx} uses '{ref}' (must pin to 40-char commit SHA)"
-                                  )
+                                  if not (ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref)):
+                                      errors.append(
+                                          f"unpinned-action: {rel} composite step {idx} uses '{ref}' (must pin to 40-char commit SHA)"
+                                      )
+                              if check_workflow_security and isinstance(step.get("run"), str):
+                                  if UNTRUSTED_EXPR_RE.search(step["run"]):
+                                      errors.append(
+                                          f"script-injection: {rel} composite step {idx} interpolates untrusted GitHub context directly in run:"
+                                      )
                       continue
+
+                  if check_workflow_security and doc.get("permissions") == "write-all":
+                      errors.append(f"workflow-perms: {rel} uses overly broad 'permissions: write-all'")
 
                   jobs = doc.get("jobs") or {}
                   if not isinstance(jobs, dict):
@@ -264,6 +297,12 @@ jobs:
                   for job_id, job in jobs.items():
                       if not isinstance(job, dict):
                           continue
+
+                      if check_workflow_security:
+                          if job.get("permissions") == "write-all":
+                              errors.append(f"workflow-perms: {rel} job '{job_id}' uses overly broad 'permissions: write-all'")
+                          if "uses" not in job and "timeout-minutes" not in job:
+                              errors.append(f"workflow-timeout: {rel} job '{job_id}' missing timeout-minutes (DECISIONS #23)")
 
                       if forbid_self_hosted and "runs-on" in job:
                           runs_on = job["runs-on"]
@@ -294,16 +333,29 @@ jobs:
                                   f"unpinned-action: {rel} {loc} uses '{ref}' (must pin to 40-char commit SHA)"
                               )
 
+                      if check_workflow_security:
+                          for idx, step in enumerate(job.get("steps") or [], start=1):
+                              if isinstance(step, dict) and isinstance(step.get("run"), str):
+                                  if UNTRUSTED_EXPR_RE.search(step["run"]):
+                                      errors.append(
+                                          f"script-injection: {rel} job '{job_id}' step {idx} interpolates untrusted GitHub context directly in run:"
+                                      )
+
           if errors:
               print("FAIL: organization hygiene gate failed:", file=sys.stderr)
               for err in errors:
                   print(f"  - {err}", file=sys.stderr)
               sys.exit(1)
 
-          print(
+          summary_line = (
               f"PASS: hygiene gate succeeded "
               f"(text_files={scanned_text}, json_files={json_checked}, yaml_files={yaml_checked}, action_refs={uses_checked})"
           )
+          print(summary_line)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with Path(summary_file).open("a", encoding="utf-8") as fh:
+                  fh.write(f"### Reusable Hygiene Gate\n\n- {summary_line}\n")
           PY
 
       - name: Shallow fetch fdbase/fdbase core for manifest conformance

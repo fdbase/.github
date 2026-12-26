@@ -173,6 +173,14 @@ jobs:
             bash -euo pipefail -c "${INPUT_EXTRA_CMD}"
           fi
 
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Reusable Go CI"
+              echo ""
+              echo "- **Mode**: \`${effective_mode}\` · **Race**: \`${INPUT_RACE}\` · **CGO**: \`${INPUT_CGO_ENABLED:-default}\` · **Workdir**: \`${INPUT_WORKDIR}\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
+
       - name: Shallow fetch fdbase/fdbase core for manifest conformance
         if: ${{ inputs.conformance-manifests != '' }}
         env:

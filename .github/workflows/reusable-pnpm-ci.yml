@@ -14,7 +14,7 @@ on:
         type: string
         default: "22"
       pnpm-version:
-        description: "pnpm version"
+        description: "pnpm version (leave empty '' to read packageManager from package.json)"
         required: false
         type: string
         default: "12"
@@ -74,10 +74,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup pnpm
+      - name: Setup pnpm (explicit version)
+        if: ${{ inputs.pnpm-version != '' }}
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ inputs.pnpm-version }}
+
+      - name: Setup pnpm (from packageManager)
+        if: ${{ inputs.pnpm-version == '' }}
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ format('{0}/package.json', inputs.working-directory) }}
 
       - name: Setup Node.js (with pnpm lockfile cache)
         if: ${{ hashFiles(inputs.lockfile-path != '' && inputs.lockfile-path || format('{0}/pnpm-lock.yaml', inputs.working-directory)) != '' }}
@@ -148,6 +155,14 @@ jobs:
           if [[ -n "${BUILD_CMD}" ]]; then
             echo "=== ${BUILD_CMD} ==="
             bash -euo pipefail -c "${BUILD_CMD}"
+          fi
+
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Reusable pnpm CI"
+              echo ""
+              echo "- **Workdir**: \`${INPUT_WORKDIR}\` · **Checks**: check=\`${CHECK_CMD:-skipped}\` test=\`${TEST_CMD:-skipped}\` build=\`${BUILD_CMD:-skipped}\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
           fi
 
       - name: Shallow fetch fdbase/fdbase core for manifest conformance

@@ -25,7 +25,7 @@
 
 ### 2.1 仓库卫生与安全门禁 (`reusable-hygiene.yml`)
 
-检查零泄露凭据/私钥（含 `ghp_`/`ghs_`/`github_pat_`/`AKIA`/`AIza`/`sk-ant-`/`sk-proj-`/`sk_live_`/`npm_`/`pypi-` 与加密/明文私钥）、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 JSON/YAML 语法（仅在含 `Chart.yaml` 的 Helm 目录跳过 Go-template YAML）、`.github/workflows/` 与 `.github/actions/` 40 位 Action SHA 锁定及零 `self-hosted` Runner：
+检查零泄露凭据/私钥（含 `ghp_`/`ghs_`/`github_pat_`/`AKIA`/`AIza`/`sk-ant-`/`sk-proj-`/`sk_live_`/`npm_`/`pypi-` 与加密/明文私钥）、零跟踪 `.env` 文件、零本机路径（`/Users/<name>/`、`C:\Users\<name>\`）、全部 JSON/YAML 语法（仅在含 `Chart.yaml` 的 Helm 目录跳过 Go-template YAML）、`.github/workflows/` 与 `.github/actions/` 40 位 Action SHA 锁定、零 `self-hosted` Runner，以及**工作流安全门禁**（拦截 `run:` 中直接插值不可信 GitHub 上下文导致的脚本注入、禁止 `permissions: write-all`、强制 Job `timeout-minutes`）：
 
 ```yaml
 jobs:
@@ -33,7 +33,10 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 ```
 
-可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 `core/server` tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
+可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`、`check-workflow-security`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 `core/server` tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
+
+> **本地零延迟预检 CLI**：任意 FDBase 仓推送前可在 0.1s 内运行与 CI 规则完全同源的本地 CLI：
+> `python3 ~/code/fdbase-dot-github/scripts/org_hygiene.py`（支持 `--json`、`--path-ignore`、`--yaml-ignore`）。
 
 ### 2.2 Go 快慢双轨 CI (`reusable-go-ci.yml`)
 
@@ -65,7 +68,7 @@ jobs:
       build-command: "pnpm run build"
 ```
 
-可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`）、`lockfile-path`、`conformance-manifests`、`core-ref`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
+可选参数：`node-version`（默认 `22`）、`pnpm-version`（默认 `12`；设为空字符串 `""` 时自动读取 `package.json` 的 `packageManager` 字段避免双版本冲突）、`lockfile-path`、`conformance-manifests`、`core-ref`、`node-options`（默认 `--max-old-space-size=2048`）、`timeout-minutes`（默认 `10`）。任意命令设为空字符串 `""` 即可跳过。
 
 ### 2.4 权威扩展与本体一致性门禁 (`reusable-conformance.yml`)
 
@@ -114,6 +117,26 @@ jobs:
 ```
 
 可选参数：`fitout_slug`（默认读取 `fitout.json`）、`bundle_dir`（默认 `"."`，Monorepo 下传子目录如 `"fitout-foreign-trade"`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` 或 `<slug>/v*` Tag 自动触发发版）、`publish_release`（默认 `true`，控制是否在匹配 Tag 上发布 GitHub Release）；可选 Secret：`FITOUT_SIGNING_KEY`。
+
+### 2.6 Rust 快慢双轨 CI (`reusable-rust-ci.yml`)
+
+自动在 PR 跑 `cargo fmt --all -- --check` + `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test`（快道），在 `main` / `workflow_dispatch` 追加 `cargo build --workspace --release`（全量），内置 `Swatinem/rust-cache`：
+
+```yaml
+jobs:
+  rust:
+    uses: fdbase/.github/.github/workflows/reusable-rust-ci.yml@main
+    with:
+      working-directory: "."
+      mode: "auto" # auto | fast | full
+```
+
+可选参数：`working-directory`（默认 `"."`）、`mode`（`auto` | `fast` | `full`）、`run-fmt`（默认 `true`）、`run-clippy`（默认 `true`）、`test-args`（默认 `"--workspace"`）、`extra-command`、`timeout-minutes`（默认 `15`）。
+
+### 2.7 组织健康哨兵与 `actionlint` 静态分析
+
+- **`health-sentinel.yml`**（每周一 05:00 UTC + `workflow_dispatch`）：调用 `scripts/org_health_audit.py` 自动巡检全组织线上外链/主图/Atom 源可用性、Apache-2.0 许可根隔离以及各公开仓工作流 SHA 锁定与 Node 20 漂移，输出 Markdown 仪表盘到 `GITHUB_STEP_SUMMARY`（零 PR 耗时税）。
+- **`actionlint` v1.7.12**：`fdbase/.github` 自检 CI 通过 SHA-256 校验安装并缓存 `actionlint` v1.7.12，对全部 `.github/workflows/*.yml` 执行 GitHub Actions 表达式类型检查与 ShellCheck 静态分析。
 
 ---
 
@@ -318,28 +341,10 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 
   rust:
-    name: Rust Check & Test
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          components: clippy, rustfmt
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Format, Clippy & Test (PR debug / main release)
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
-          if [[ "${EVENT_NAME}" != "pull_request" ]]; then
-            cargo build --workspace --release
-          fi
+    uses: fdbase/.github/.github/workflows/reusable-rust-ci.yml@main
+    with:
+      working-directory: "."
+      mode: "auto"
 
   ci-gate:
     name: CI Gate

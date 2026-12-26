@@ -86,7 +86,7 @@ jobs:
               r"\b(?:"
               + r"gh[pousr]" + r"_[A-Za-z0-9]{20,}"
               + r"|" + r"github_pat" + r"_[A-Za-z0-9_]{20,}"
-              + r"|" + r"AKIA" + r"[0-9A-Z]{16}"
+              + r"|" + r"AKIA" + r"(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}"
               + r"|" + r"AIza" + r"[0-9A-Za-z_-]{35}"
               + r"|" + r"xox[baprs]" + r"-[A-Za-z0-9-]{10,}"
               + r"|" + r"npm" + r"_[A-Za-z0-9]{30,}"
@@ -101,6 +101,21 @@ jobs:
           )
           ORG_REUSABLE_RE = re.compile(
               r"^fdbase/\.github/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml@(?:main|[0-9a-f]{40})$"
+          )
+          UNTRUSTED_EXPR_RE = re.compile(
+              r"\$\{\{\s*(?:"
+              + r"github\.head_ref"
+              + r"|github\.event\.(?:"
+              + r"issue\.(?:title|body)"
+              + r"|pull_request\.(?:title|body|head\.ref|head\.label)"
+              + r"|comment\.body"
+              + r"|review\.body"
+              + r"|review_comment\.body"
+              + r"|discussion\.(?:title|body)"
+              + r"|head_commit\.(?:message|author\.(?:name|email))"
+              + r"|commits\[[^\]]+\]\.(?:message|author\.(?:name|email))"
+              + r")"
+              + r")\s*\}\}"
           )
           ALLOWED_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist", ".ci")
           BINARY_SUFFIXES = {
@@ -198,15 +213,23 @@ jobs:
                       runs = doc.get("runs") or {}
                       if isinstance(runs, dict):
                           for idx, step in enumerate(runs.get("steps") or [], start=1):
-                              if isinstance(step, dict) and isinstance(step.get("uses"), str):
+                              if not isinstance(step, dict):
+                                  continue
+                              if isinstance(step.get("uses"), str):
                                   ref = step["uses"].strip()
                                   uses_checked += 1
-                                  if ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref):
-                                      continue
+                                  if not (ref.startswith("./") or ORG_REUSABLE_RE.match(ref) or SHA_PIN_RE.match(ref)):
+                                      errors.append(
+                                          f"unpinned-action: {rel} composite step {idx} uses '{ref}' (must pin to 40-char commit SHA)"
+                                      )
+                              if isinstance(step.get("run"), str) and UNTRUSTED_EXPR_RE.search(step["run"]):
                                   errors.append(
-                                      f"unpinned-action: {rel} composite step {idx} uses '{ref}' (must pin to 40-char commit SHA)"
+                                      f"script-injection: {rel} composite step {idx} interpolates untrusted GitHub context directly in run:"
                                   )
                       continue
+
+                  if doc.get("permissions") == "write-all":
+                      errors.append(f"workflow-perms: {rel} uses overly broad 'permissions: write-all'")
 
                   jobs = doc.get("jobs") or {}
                   if not isinstance(jobs, dict):
@@ -215,6 +238,10 @@ jobs:
                   for job_id, job in jobs.items():
                       if not isinstance(job, dict):
                           continue
+                      if job.get("permissions") == "write-all":
+                          errors.append(f"workflow-perms: {rel} job '{job_id}' uses overly broad 'permissions: write-all'")
+                      if "uses" not in job and "timeout-minutes" not in job:
+                          errors.append(f"workflow-timeout: {rel} job '{job_id}' missing timeout-minutes (DECISIONS #23)")
                       if "runs-on" in job:
                           runs_on = job["runs-on"]
                           labels = runs_on if isinstance(runs_on, list) else [runs_on]
@@ -236,6 +263,12 @@ jobs:
                           errors.append(
                               f"unpinned-action: {rel} {loc} uses '{ref}' (must pin to 40-char commit SHA)"
                           )
+                      for idx, step in enumerate(job.get("steps") or [], start=1):
+                          if isinstance(step, dict) and isinstance(step.get("run"), str):
+                              if UNTRUSTED_EXPR_RE.search(step["run"]):
+                                  errors.append(
+                                      f"script-injection: {rel} job '{job_id}' step {idx} interpolates untrusted GitHub context directly in run:"
+                                  )
 
           if errors:
               print("FAIL: Fit-Out hygiene gate failed:", file=sys.stderr)

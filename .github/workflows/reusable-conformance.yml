@@ -181,8 +181,13 @@ jobs:
                   print(f"  - {f}", file=sys.stderr)
               sys.exit(1)
 
-          print(
+          summary_line = (
               f"PASS: authoritative fdbase-conformance verified "
               f"(manifests={len(manifests)}, ontologies={len(ontologies)})"
           )
+          print(summary_line)
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_file:
+              with Path(summary_file).open("a", encoding="utf-8") as fh:
+                  fh.write(f"### Reusable Conformance Gate\n\n- {summary_line}\n")
           PY

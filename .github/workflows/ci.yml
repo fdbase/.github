@@ -28,11 +28,36 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore cached actionlint v1.7.12
+        id: actionlint-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/actionlint-1.7.12
+          key: actionlint-v1.7.12-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install & run actionlint v1.7.12 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          al_dir="${RUNNER_TEMP}/actionlint-1.7.12"
+          al_bin="${al_dir}/actionlint"
+          mkdir -p "${al_dir}"
+          if [[ ! -x "${al_bin}" ]]; then
+            tarball="${al_dir}/actionlint_1.7.12_linux_amd64.tar.gz"
+            curl -fsSL -o "${tarball}" \
+              "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+            echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  ${tarball}" | sha256sum -c -
+            tar -xzf "${tarball}" -C "${al_dir}" actionlint
+            rm -f "${tarball}"
+            chmod +x "${al_bin}"
+          fi
+          "${al_bin}" -version
+          "${al_bin}" -color .github/workflows/*.yml
+
       - name: Run deterministic workflow, shellcheck, security & community health test suite
         run: |
           set -euo pipefail
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
-          python3 -m unittest discover -s tests -v
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
   ci-gate:
     name: CI Gate

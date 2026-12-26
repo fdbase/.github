@@ -181,14 +181,17 @@ class TestHygieneExecution(unittest.TestCase):
 
     def test_hygiene_passes_clean_repo_with_benign_fixtures(self) -> None:
         benign_files = {
-            "README.md": "Placeholder token " + "sk-" + "ant-xxx" + "123456789012345678901234567890\n",
+            "README.md": (
+                "Placeholder token " + "sk-" + "ant-xxx" + "123456789012345678901234567890\n"
+                "Official AWS doc example " + "AKIA" + "IOSFODNN7EXAMPLE\n"
+            ),
             ".env.example": "API_KEY=replace_me\n",
             "tsconfig.json": "{\n  // JSONC comment allowed\n  \"compilerOptions\": {}\n}\n",
             "deploy/helm/app/Chart.yaml": "apiVersion: v2\nname: app\nversion: 0.1.0\n",
             "deploy/helm/app/templates/cm.yaml": "apiVersion: v1\ndata:\n  {{- if .Values.x }}\n  a: b\n  {{- end }}\n",
             "templates/starter/ontology.yaml": "version: 1\nlabel: \"{{trigger.name}}\"\n",
             ".github/workflows/ci.yml": (
-                "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+                "name: CI\non: push\npermissions:\n  contents: read\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n"
                 "    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
             ),
             ".github/actions/helper/action.yml": (
@@ -224,8 +227,9 @@ class TestHygieneExecution(unittest.TestCase):
             ]) + "\n",
             "templates/broken/ontology.yaml": "bad: [unclosed\n",
             ".github/workflows/bad.yml": (
-                "name: Bad\non: push\njobs:\n  b:\n    runs-on: self-hosted\n"
+                "name: Bad\non: push\npermissions: write-all\njobs:\n  b:\n    runs-on: self-hosted\n"
                 "    steps:\n      - uses: actions/checkout@v4\n"
+                "      - run: echo " + "".join(["$", "{{", " github.event.pull_request.title ", "}}"]) + "\n"
             ),
             ".github/actions/bad/action.yml": (
                 "name: BadAction\nruns:\n  using: composite\n  steps:\n"
@@ -249,6 +253,9 @@ class TestHygieneExecution(unittest.TestCase):
                 self.assertIn("forbidden-runner: .github/workflows/bad.yml", stderr)
                 self.assertIn("unpinned-action: .github/workflows/bad.yml", stderr)
                 self.assertIn("unpinned-action: .github/actions/bad/action.yml", stderr)
+                self.assertIn("workflow-perms: .github/workflows/bad.yml", stderr)
+                self.assertIn("workflow-timeout: .github/workflows/bad.yml", stderr)
+                self.assertIn("script-injection: .github/workflows/bad.yml", stderr)
 
     def test_fitout_metadata_validation_and_path_traversal_rejection(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -345,6 +352,10 @@ class TestCommunityHealthAndDocs(unittest.TestCase):
             ".github/ISSUE_TEMPLATE/config.yml",
             ".github/ISSUE_TEMPLATE/01-bug.yml",
             ".github/ISSUE_TEMPLATE/02-feature.yml",
+            ".github/workflows/reusable-rust-ci.yml",
+            ".github/workflows/health-sentinel.yml",
+            "scripts/org_hygiene.py",
+            "scripts/org_health_audit.py",
         ]
         for rel in required:
             p = ROOT / rel
@@ -528,6 +539,99 @@ class TestGoAndFitOutWorkflowEdgeCases(unittest.TestCase):
         pack_step = rel_job["steps"][2]["run"]
         self.assertIn('sha_file="${FITOUT_SLUG}-${FITOUT_VERSION}.sha256"', pack_step)
         self.assertIn('tag_ver="${REF_NAME##*/v}"', pack_step)
+
+
+class TestControlPlaneAndParity(unittest.TestCase):
+    def test_hygiene_rule_parity_across_cli_and_reusable_workflows(self) -> None:
+        cli_text = (ROOT / "scripts" / "org_hygiene.py").read_text(encoding="utf-8")
+        hygiene_wf = (WORKFLOWS_DIR / "reusable-hygiene.yml").read_text(encoding="utf-8")
+        fitout_wf = (WORKFLOWS_DIR / "reusable-fitout-ci.yml").read_text(encoding="utf-8")
+
+        required_symbols = (
+            "LOCAL_PATH_RE",
+            "PRIVATE_KEY_RE",
+            "SECRET_TOKEN_RE",
+            "UNTRUSTED_EXPR_RE",
+            "SHA_PIN_RE",
+            "ORG_REUSABLE_RE",
+            "def is_helm_template(",
+        )
+        for sym in required_symbols:
+            self.assertIn(sym, cli_text, f"scripts/org_hygiene.py missing {sym}")
+            self.assertIn(sym, hygiene_wf, f"reusable-hygiene.yml missing {sym}")
+            self.assertIn(sym, fitout_wf, f"reusable-fitout-ci.yml missing {sym}")
+
+    def test_org_hygiene_cli_json_on_self_and_security_violations(self) -> None:
+        cli_path = ROOT / "scripts" / "org_hygiene.py"
+        res_self = subprocess.run(
+            ["python3", str(cli_path), str(ROOT), "--json"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        data = json.loads(res_self.stdout)
+        self.assertTrue(data["passed"], msg=data)
+        self.assertGreater(data["stats"]["action_refs"], 25)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            inj = "".join(["$", "{{", " github.head_ref ", "}}"])
+            init_temp_git_repo(tmp, {
+                ".github/workflows/insecure.yml": (
+                    "name: Insecure\non: pull_request\npermissions: write-all\njobs:\n  j:\n"
+                    "    runs-on: ubuntu-latest\n    steps:\n"
+                    "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+                    f"      - run: echo {inj}\n"
+                ),
+            })
+            res_bad = subprocess.run(
+                ["python3", str(cli_path), str(tmp), "--json"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res_bad.returncode, 0)
+            bad_data = json.loads(res_bad.stdout)
+            joined = "\n".join(bad_data["errors"])
+            self.assertIn("workflow-perms:", joined)
+            self.assertIn("workflow-timeout:", joined)
+            self.assertIn("script-injection:", joined)
+
+    def test_reusable_rust_pnpm_and_health_sentinel_contracts(self) -> None:
+        rust_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-rust-ci.yml").read_text(encoding="utf-8"))
+        rust_triggers = rust_wf.get("on") if "on" in rust_wf else rust_wf.get(True)
+        rust_inputs = rust_triggers["workflow_call"]["inputs"]
+        for key in ("working-directory", "mode", "run-fmt", "run-clippy", "test-args", "extra-command", "timeout-minutes"):
+            self.assertIn(key, rust_inputs)
+
+        pnpm_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-pnpm-ci.yml").read_text(encoding="utf-8"))
+        step_names = [s.get("name", "") for s in pnpm_wf["jobs"]["pnpm-ci"]["steps"]]
+        self.assertIn("Setup pnpm (explicit version)", step_names)
+        self.assertIn("Setup pnpm (from packageManager)", step_names)
+
+        sentinel_wf = yaml.safe_load((WORKFLOWS_DIR / "health-sentinel.yml").read_text(encoding="utf-8"))
+        sentinel_triggers = sentinel_wf.get("on") if "on" in sentinel_wf else sentinel_wf.get(True)
+        self.assertIn("schedule", sentinel_triggers)
+        self.assertIn("workflow_dispatch", sentinel_triggers)
+        self.assertEqual(sentinel_wf["permissions"], {"contents": "read"})
+
+    def test_org_health_audit_summary_rendering(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("org_health_audit", ROOT / "scripts" / "org_health_audit.py")
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        md = mod.render_summary(
+            [{"url": "https://fdbase.com", "status": 200, "ok": True, "note": "OK"}],
+            [{"repo": "fdbase/.github", "license": "Apache-2.0", "health": "100%", "workflows": 8, "unpinned": 0, "self_hosted": 0, "node20": "clean"}],
+            [],
+            ["fdbase/site: deprecated Node 20 action(s)"],
+        )
+        self.assertIn("FDBase Organization Health & Drift Sentinel", md)
+        self.assertIn("https://fdbase.com", md)
+        self.assertIn("fdbase/.github", md)
+        self.assertIn("Advisories", md)
 
 
 if __name__ == "__main__":

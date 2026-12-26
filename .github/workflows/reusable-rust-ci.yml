@@ -109,8 +109,10 @@ jobs:
             bash -euo pipefail -c "${INPUT_EXTRA_CMD}"
           fi
 
-          {
-            echo "### Reusable Rust CI"
-            echo ""
-            echo "- **Mode**: \`${effective_mode}\` · **Workdir**: \`${INPUT_WORKDIR}\`"
-          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### Reusable Rust CI"
+              echo ""
+              echo "- **Mode**: \`${effective_mode}\` · **Workdir**: \`${INPUT_WORKDIR}\`"
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
