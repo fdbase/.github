@@ -19,7 +19,7 @@ Automatically inherited by every current and future repository under `github.com
 
 ## Scoped Licensing Reference (Isolated from Root Projection)
 
-- [docs/COMMERCIAL_LICENSE.md](docs/COMMERCIAL_LICENSE.md) — Commercial licensing guide strictly scoped to repositories declaring `FDBase Open Source License` (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`). Stored under `docs/` rather than repository root so GitHub Default Community Health Files never auto-project commercial terms onto pure **Apache-2.0** ecosystem repositories (`open-office-kit`, `workspace-suite`, `plugins`, `templates`, `registry`).
+- [docs/COMMERCIAL_LICENSE.md](docs/COMMERCIAL_LICENSE.md) — Commercial licensing guide strictly scoped to repositories declaring `FDBase Open Source License` (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`). Stored under `docs/` rather than repository root so GitHub Default Community Health Files never auto-project commercial terms onto pure **Apache-2.0** ecosystem repositories (`open-office-kit`, `plugins`, `templates`, `registry`).
 
 ## Org Profile, CI/CD Standard & Reusable Workflows
 
@@ -29,5 +29,5 @@ Automatically inherited by every current and future repository under `github.com
 - [.github/workflows/reusable-go-ci.yml](.github/workflows/reusable-go-ci.yml) — Reusable Go fast-PR / full-`-race` CI workflow with unified Go cache, optional `CGO_ENABLED`, and optional authoritative `fdbase-conformance manifest` check.
 - [.github/workflows/reusable-pnpm-ci.yml](.github/workflows/reusable-pnpm-ci.yml) — Reusable Node 22 + pnpm 12 CI workflow (`--prefer-offline`, zero-lockfile compatible, parallel check/test + build, and optional `fdbase-conformance`).
 - [.github/workflows/reusable-conformance.yml](.github/workflows/reusable-conformance.yml) — Standalone reusable authoritative `fdbase-conformance` (`manifest` + `ontology`) workflow against `fdbase/fdbase`.
-- [.github/workflows/reusable-fitout-ci.yml](.github/workflows/reusable-fitout-ci.yml) — Reusable Layer 4 Fit-Out CI & Release workflow for private commercial `fdbase/fitout-*` repositories (All Rights Reserved; hygiene, Gold conformance, ontology eval, deterministic double-pack + tamper rejection, and signed `.fdbpkg` delivery).
+- [.github/workflows/reusable-fitout-ci.yml](.github/workflows/reusable-fitout-ci.yml) — Reusable Layer 4 Fit-Out CI & Release workflow for the private commercial `fdbase/fitouts` monorepo (and single-pack `fitout-*` repos via `bundle_dir`; All Rights Reserved; hygiene, Gold conformance, ontology eval, deterministic double-pack + tamper rejection, and signed `.fdbpkg` delivery).
 - [.github/workflows/ci.yml](.github/workflows/ci.yml) — Self-check workflow verifying this repository, license root isolation, reusable workflows, issue templates, `FUNDING.yml`, and Markdown links.

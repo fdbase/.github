@@ -69,7 +69,7 @@ jobs:
 
 ### 2.4 权威扩展与本体一致性门禁 (`reusable-conformance.yml`)
 
-供任何插件、办公边车套件、模板或索引仓库（`fdbase/workspace-suite`、`fdbase/plugins`、`fdbase/templates`、`fdbase/registry` 等）一键调用主仓 `fdbase-conformance` 校验全部 `fdbase-extension.json` 与 `ontology.yaml`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
+供任何插件、模板或索引仓库（`fdbase/plugins`、`fdbase/templates`、`fdbase/registry` 等）一键调用主仓 `fdbase-conformance` 校验全部 `fdbase-extension.json` 与 `ontology.yaml`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
 
 ```yaml
 jobs:
@@ -84,7 +84,7 @@ jobs:
 
 ### 2.5 商业行业精装样板房 CI 与发版流水线 (`reusable-fitout-ci.yml`)
 
-面向所有 `fdbase/fitout-*` **闭源商业私有仓（Private · All Rights Reserved）** 的一站式确定性验房、双打包防篡改与签名 `.fdbpkg` 发版流水线（对外仅通过官网 `fdbase.com` 展示实机效果，向付费客户与授权 FDE 交付签名 `.fdbpkg`；详见 [第 5 章](#5-fit-out-行业样板间仓库fdbasefitout-标准-ci-接入规范)）：
+面向 `fdbase/fitouts` **闭源商业私有 Monorepo（Private · All Rights Reserved，同时兼容单包 `fitout-*` 仓库）** 的一站式确定性验房、双打包防篡改与签名 `.fdbpkg` 发版流水线（对外仅通过官网 `fdbase.com` 展示实机效果，向付费客户与授权 FDE 交付签名 `.fdbpkg`；详见 [第 5 章](#5-fit-out-行业样板间仓库fdbasefitouts-标准-ci-接入规范)）：
 
 ```yaml
 jobs:
@@ -113,7 +113,7 @@ jobs:
           [[ "${RES_FITOUT}" == "success" || "${RES_FITOUT}" == "skipped" ]] || exit 1
 ```
 
-可选参数：`fitout_slug`（默认读取 `fitout.json`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` Tag 自动触发发版）；可选 Secret：`FITOUT_SIGNING_KEY`。
+可选参数：`fitout_slug`（默认读取 `fitout.json`）、`bundle_dir`（默认 `"."`，Monorepo 下传子目录如 `"fitout-foreign-trade"`）、`core_ref`（默认 `"main"`）、`run_eval`（默认 `true`）、`pack_release`（默认 `false`，`v*` Tag 自动触发发版）；可选 Secret：`FITOUT_SIGNING_KEY`。
 
 ---
 
@@ -489,7 +489,7 @@ permissions:
   contents: read
 ```
 
-### 4.7 Go Ecosystem Plugin / Sidecar Suite (`fdbase/workspace-suite` & `fdbase/plugins`)
+### 4.7 Go Ecosystem Plugin & Sidecar Suite (`fdbase/plugins`)
 
 ```yaml
 name: CI
@@ -539,11 +539,11 @@ jobs:
 
 ---
 
-## 5. Fit-Out 行业样板间仓库（`fdbase/fitout-*`）标准 CI 接入规范
+## 5. Fit-Out 行业样板间仓库（`fdbase/fitouts`）标准 CI 接入规范
 
-> **商业仓库属性（Private · All Rights Reserved）**：所有 `fdbase/fitout-*` Layer 4 行业精装样板房仓库均为 **闭源商业私有仓（Private，严禁设为 Public）**；对外仅通过官网 [`fdbase.com`](https://fdbase.com) 展示实机效果与预约演示，向付费客户及授权 FDE 交付离线可验签的签名 `.fdbpkg` 精装包。
+> **商业仓库属性（Private · All Rights Reserved）**：`fdbase/fitouts` Layer 4 行业精装样板房 Monorepo 为 **闭源商业私有仓（Private，严禁设为 Public）**；对外仅通过官网 [`fdbase.com`](https://fdbase.com) 展示实机效果与预约演示，向付费客户及授权 FDE 交付离线可验签的签名 `.fdbpkg` 精装包。
 
-所有 `fdbase/fitout-*` 仓库必须零 Fork、零重编译 `fdbased`，统一调用同组织公开仓 `fdbase/.github` 提供的可复用工作流 `reusable-fitout-ci.yml` 执行三段确定性门禁与私有发版（完全兼容 Private 私有仓权限与 `PROPRIETARY`/`UNLICENSED` 商业许可证清单）：
+`fdbase/fitouts` 必须零 Fork、零重编译 `fdbased`，通过 `bundle_dir` 矩阵调用同组织公开仓 `fdbase/.github` 提供的可复用工作流 `reusable-fitout-ci.yml` 执行三段确定性门禁与私有发版（完全兼容 Private 私有仓权限与 `PROPRIETARY`/`UNLICENSED` 商业许可证清单）：
 
 1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 兼容 `PROPRIETARY`/`UNLICENSED` 商业 `license` 校验 → 匿名浅拉取公开仓 `fdbase/fdbase`（`core_ref`，避免 Private 仓 `GITHUB_TOKEN` 跨仓 403）编译 `fdbase-conformance` 与 `fdbase` CLI → 依次执行 `fdbase-conformance manifest fdbase-extension.json`、`fdbase-conformance ontology ontology.yaml`（存在时）、`fdbase-conformance fitout .`（**强制 `PASS Gold`**），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时执行 `fdbase eval run`。
 2. **`deterministic-pack-verify`**：使用隔离临时 Ed25519 密钥对两次打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase fitout verify --require-signature` 与包级 Gold 验房通过 → 翻转 1 字节验证 **硬拒绝**。
@@ -587,6 +587,7 @@ jobs:
 | 参数 / Secret | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `with.fitout_slug` | `string` | `""` | 可选；传值时强校验与 `fitout.json` / `fdbase-extension.json` 的 `slug` 严格一致，留空自动读取 `fitout.json` |
+| `with.bundle_dir` | `string` | `"."` | 可选；Fit-Out 包在仓库内的相对子目录（单包仓默认 `"."`，`fdbase/fitouts` Monorepo 传 `"fitout-law-firm"` 等） |
 | `with.core_ref` | `string` | `"main"` | 拉取 `fdbase/fdbase` 编译 `fdbase-conformance` 与 `fdbase` CLI 的分支、Tag 或 Commit SHA |
 | `with.run_eval` | `boolean` | `true` | 当仓库存在 `evals/*.yaml`（或 `*.yml`）时执行 `fdbase eval run` |
 | `with.pack_release` | `boolean` | `false` | 设为 `true` 时在非 Tag 分支也产出 `<slug>-<ver>.fdbpkg` + `SHA256SUMS.txt` Artifact（`v*` Tag 自动触发并发布 Release） |
