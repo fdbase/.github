@@ -18,7 +18,8 @@ import subprocess
 import sys
 
 
-# Build patterns dynamically so this script never triggers itself when scanned.
+# BEGIN_HYGIENE_PATTERNS
+# Build patterns dynamically so hygiene scripts/workflows never self-trigger.
 LOCAL_PATH_RE = re.compile(
     r"(?:"
     + r"/Users" + r"/[A-Za-z0-9._-]{2,}/"
@@ -64,6 +65,12 @@ UNTRUSTED_EXPR_RE = re.compile(
     + r")"
     + r")\s*\}\}"
 )
+PWN_REQUEST_REF_RE = re.compile(
+    r"(?:"
+    + r"github\.event\.pull_request\.head"
+    + r"|github\.head_ref"
+    + r")"
+)
 ALLOWED_ENV_SUFFIXES = (".example", ".sample", ".template", ".dist", ".ci")
 BINARY_SUFFIXES = {
     ".png", ".icns", ".ico", ".jpg", ".jpeg", ".gif", ".webp", ".avif",
@@ -72,6 +79,7 @@ BINARY_SUFFIXES = {
     ".xlsx", ".docx", ".pptx", ".fdbpkg",
     ".jar", ".keystore", ".jks", ".p12", ".mobileprovision",
 }
+# END_HYGIENE_PATTERNS
 
 
 def is_helm_template(rel_path: Path, content: str, root: Path) -> bool:
@@ -217,6 +225,13 @@ def run_hygiene(
             if check_workflow_security and doc.get("permissions") == "write-all":
                 errors.append(f"workflow-perms: {rel} uses overly broad 'permissions: write-all'")
 
+            trigger = doc.get("on") if "on" in doc else doc.get(True)
+            has_pr_target = (
+                trigger == "pull_request_target"
+                or (isinstance(trigger, list) and "pull_request_target" in trigger)
+                or (isinstance(trigger, dict) and "pull_request_target" in trigger)
+            )
+
             jobs = doc.get("jobs") or {}
             if not isinstance(jobs, dict):
                 continue
@@ -257,10 +272,25 @@ def run_hygiene(
 
                 if check_workflow_security:
                     for idx, step in enumerate(job.get("steps") or [], start=1):
-                        if isinstance(step, dict) and isinstance(step.get("run"), str):
+                        if not isinstance(step, dict):
+                            continue
+                        if isinstance(step.get("run"), str):
                             if UNTRUSTED_EXPR_RE.search(step["run"]):
                                 errors.append(
                                     f"script-injection: {rel} job '{job_id}' step {idx} interpolates untrusted GitHub context directly in run:"
+                                )
+                        if has_pr_target:
+                            uses_val = step.get("uses")
+                            with_val = step.get("with")
+                            if (
+                                isinstance(uses_val, str)
+                                and uses_val.strip().startswith("actions/checkout@")
+                                and isinstance(with_val, dict)
+                                and isinstance(with_val.get("ref"), str)
+                                and PWN_REQUEST_REF_RE.search(with_val["ref"])
+                            ):
+                                errors.append(
+                                    f"pwn-request: {rel} job '{job_id}' step {idx} checks out untrusted PR head under pull_request_target"
                                 )
 
     return {
