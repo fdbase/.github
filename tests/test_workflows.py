@@ -91,6 +91,43 @@ class TestReusableWorkflowContracts(unittest.TestCase):
 
         self.assertEqual(errors, [], "\n".join(errors))
 
+    def test_workflows_pr_only_cancel_and_ci_gate_not_cancelled(self) -> None:
+        errors: list[str] = []
+        for wf in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            doc = yaml.safe_load(wf.read_text(encoding="utf-8")) or {}
+            concurrency = doc.get("concurrency")
+            if isinstance(concurrency, dict):
+                cip = concurrency.get("cancel-in-progress")
+                if cip != "${{ github.event_name == 'pull_request' }}":
+                    errors.append(
+                        f"{wf.name}: concurrency.cancel-in-progress must be PR-only "
+                        f"(\"${{{{ github.event_name == 'pull_request' }}}}\"), got {cip!r}"
+                    )
+            jobs = doc.get("jobs") or {}
+            ci_gate = jobs.get("ci-gate") if isinstance(jobs, dict) else None
+            if isinstance(ci_gate, dict):
+                gate_if = ci_gate.get("if")
+                if gate_if != "${{ !cancelled() }}":
+                    errors.append(
+                        f"{wf.name}: ci-gate must use \"if: ${{{{ !cancelled() }}}}\", got {gate_if!r}"
+                    )
+        self.assertEqual(errors, [], "\n".join(errors))
+
+    def test_fast_check_script_and_makefile_contract(self) -> None:
+        fast_script = ROOT / "scripts" / "fast-check.sh"
+        makefile = ROOT / "Makefile"
+        self.assertTrue(fast_script.is_file(), "Missing scripts/fast-check.sh")
+        self.assertTrue(os.access(fast_script, os.X_OK), "scripts/fast-check.sh must be executable")
+        self.assertTrue(makefile.is_file(), "Missing Makefile")
+        self.assertIn("fast:", makefile.read_text(encoding="utf-8"))
+
+        res = subprocess.run(["bash", "-n", str(fast_script)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+        if shutil.which("shellcheck"):
+            sc = subprocess.run(["shellcheck", "-S", "warning", str(fast_script)], capture_output=True, text=True)
+            self.assertEqual(sc.returncode, 0, msg=sc.stdout + sc.stderr)
+
     def test_action_shas_match_ci_cd_standard(self) -> None:
         standard_text = (ROOT / "CI_CD_STANDARD.md").read_text(encoding="utf-8")
         approved = set(

@@ -3,7 +3,17 @@
 [![CI](https://github.com/fdbase/.github/actions/workflows/ci.yml/badge.svg)](https://github.com/fdbase/.github/actions/workflows/ci.yml)
 [![Org Health Sentinel](https://github.com/fdbase/.github/actions/workflows/health-sentinel.yml/badge.svg)](https://github.com/fdbase/.github/actions/workflows/health-sentinel.yml)
 
-Organization-wide GitHub community health files, CI/CD engineering standard, and reusable GitHub Actions workflows for the [`fdbase`](https://github.com/fdbase) organization.
+Organization-wide GitHub community health files, **AI-Native Trunk-Based Fast Iteration** CI/CD engineering standard, and reusable GitHub Actions workflows for the [`fdbase`](https://github.com/fdbase) organization.
+
+## AI-Native Trunk-Based Fast Iteration Standard
+
+All repositories under `github.com/fdbase` follow the org-wide standard codified in [CI_CD_STANDARD.md](CI_CD_STANDARD.md) while keeping 40-char SHA pinning, least-privilege `permissions`, zero-credential hygiene, and signed public releases non-negotiable:
+
+- **Single-track changes (<3m)**: run `make fast` locally (~10–20s deterministic gate) and push directly to `main` (zero routine Issue/PR/CI-wait overhead).
+- **Parallel multi-track or large (>3m) work**: isolate in a Git worktree, merge locally back to `main`, verify with `make fast`, push directly, and remove the worktree.
+- **Async remote CI safety net**: GitHub Actions runs asynchronously post-push (fix-forward on `main` within 2m if red; only public release tags and external contributor PRs wait on cloud CI). Every workflow enforces `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` (never self-cancels `main`) and `ci-gate` `if: ${{ !cancelled() }}` (zero cancelled false-reds).
+- **Releases**: local fast releases (`make release-local` / direct deploy) for daily iteration; cloud `release.yml` runs asynchronously for public milestones and multi-OS signed desktop installers.
+- **Standard repo artifacts**: every repo maintains a concise `AGENTS.md`, a `<=80`-line `CODEBASE_MAP.md`, and `make fast` (`scripts/fast-check.sh`).
 
 ## Organization Community Health Defaults
 
@@ -40,7 +50,8 @@ All 7 organization-wide reusable workflows can be called directly via `uses: fdb
 
 ## Org Profile, CI/CD Standard & Automation Scripts
 
-- [CI_CD_STANDARD.md](CI_CD_STANDARD.md) — Organization-wide CI/CD baseline (DECISIONS #23, Chinese + English) with quick-start copy-paste templates and approved 40-char Action SHAs.
+- [CI_CD_STANDARD.md](CI_CD_STANDARD.md) — Organization-wide AI-Native Trunk-Based CI/CD baseline (DECISIONS #23, Chinese + English) with quick-start copy-paste templates, repo artifact contracts, and approved 40-char Action SHAs.
+- [Makefile](Makefile) & [scripts/fast-check.sh](scripts/fast-check.sh) — Local `make fast` / `make check` (`--all`) bash 3.2-compatible gate validating zero-secret hygiene, workflow YAML syntax, pattern/SHA sync, and unit/contract tests in seconds.
 - [profile/README.md](profile/README.md) — Public organization profile rendered on `https://github.com/fdbase` (with vendored light/dark brand wordmarks under `profile/assets/`).
 - [.github/CODEOWNERS](.github/CODEOWNERS) & [.github/dependabot.yml](.github/dependabot.yml) — Ownership and automated weekly GitHub Actions SHA update automation.
 - [scripts/sync_workflows.py](scripts/sync_workflows.py) — Single-source-of-truth parity enforcement (`--check` in CI / `--apply` locally) keeping embedded workflow scripts synchronized with canonical `scripts/` modules with zero drift.

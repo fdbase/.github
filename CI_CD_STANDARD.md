@@ -1,8 +1,8 @@
-# FDBase Organization CI/CD Standard (DECISIONS #23)
+# FDBase Organization CI/CD Standard (AI-Native Trunk-Based · DECISIONS #23)
 
 > **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下统一 8 仓拓扑（DECISIONS #45：`fdbase`、`desktop`、`ios`、`android`、`plugins`、`site`、私有商业 `fitouts`、`.github`）及未来新增扩展/工具仓。
 >
-> **English Summary**: Every repository under `github.com/fdbase` follows one ultra-fast, deterministic, zero-AI-review, 100% GitHub-hosted CI/CD baseline. All always-on cloud AI review gates and Mac mini self-hosted runners are permanently retired.
+> **English Summary**: Every repository under `github.com/fdbase` follows our **AI-Native Trunk-Based Fast Iteration Standard** — ultra-fast local deterministic verification (`make fast`, ~10–20s), direct push to `main` for single-track work, Worktree isolation for parallel/large (>3m) work, async post-push GitHub-hosted CI as a safety net (PR-only cancellation, zero cancelled false-reds), local fast releases for daily iteration with cloud `release.yml` for signed public milestones, and non-negotiable 40-char SHA pinning & zero-credential security.
 
 ---
 
@@ -10,12 +10,12 @@
 
 | # | 规则 / Rule | 说明 / Standard |
 | :--- | :--- | :--- |
-| **1** | **零常驻 AI Review 闸门**<br>Zero always-on AI review | 永久下线 `ai-audit.yml` 与 Ruleset 必过项 `AI Independent Audit`；高危安全审计按需/发版前人工触发。所有合并前卡点 100% 依赖确定性编译、单测、Schema/OpenAPI/Conformance 与卫生检查。 |
-| **2** | **纯云端官方 Runner**<br>Pure GitHub-hosted runners | 永久退役全部自托管 Mac mini Runner。默认一律使用 `ubuntu-latest`；仅 Apple/Xcode 原生编译与签名场景使用 `macos-latest`。严禁在任何工作流中出现 `self-hosted` 标签。 |
-| **3** | **严格路径过滤（PR + Push）**<br>Strict path filtering | 多模块仓库通过轻量 `plan` Job 按改动路径计算受影响模块：PR 比较 `base.sha...HEAD`，`push` 到 `main` 在 `github.event.before` 有效时同样按 `before...HEAD` 差量过滤（`workflow_dispatch` 或根配置/工作流改动回退全量）。改文档/前端绝不触发后端或 Xcode 构建。 |
-| **4** | **PR 极速快道 vs `main` 全量慢道**<br>Fast PR lane vs Full `main` lane | PR 跑确定性快速单测（Go 跳过 `-race` 税、Rust 用 debug 编译、单 Runner 零排队，目标 30–70s）；`main` 合入与发版跑全量 `-race -count=1`、E2E 与多架构/Release 构建。 |
-| **5** | **仅 Lockfile 变更预热缓存**<br>Lockfile-only cache warm | `cache-warm.yml` 仅在 lockfile（`go.sum`、`pnpm-lock.yaml`、`Cargo.lock` 等）或自身变更合入 `main` 时触发，外加每周定时（`cron: "0 4 * * 1"`）与 `workflow_dispatch`，严禁每次 push 重复预热。 |
-| **6** | **40 位 SHA 锁定 + 单一 `CI Gate`**<br>SHA-pinned actions & `CI Gate` | 全部第三方 Action 必须锁定 40 位 commit SHA（附 `# vX` 注释）；每个主 CI 工作流末尾聚合单一稳定 Job `name: CI Gate`（`if: always()`），供分支 Ruleset 统一绑定；所有 Job 必须配置 `timeout-minutes` 与最小 `permissions`。 |
+| **1** | **AI-Native 主干直推 & 并行 Worktree 隔离**<br>AI-Native trunk-based & worktree isolation | **单线改动（< 3 分钟）**：直接在 `main` 原地执行 → 本地运行 `make fast`（~10–20s 确定性预检）→ 直接 commit 并 push `main`（零常规 Issue、零 PR、不傻等云端 CI）。<br>**并行多需求或大型任务（> 3 分钟）**：使用 Git Worktree 隔离执行 → 本地合并回 `main` + 运行 `make fast` 验绿 → 直推 `main` 并回收 worktree。<br>永久下线常驻 AI Review 闸门，所有质量卡点 100% 依赖确定性编译、单测、Schema/OpenAPI/Conformance 与卫生检查。 |
+| **2** | **纯云端官方 Runner + 异步安全网**<br>Pure GitHub-hosted runners & async CI safety net | 永久退役自托管 Mac mini Runner（严禁出现 `self-hosted`）；默认 `ubuntu-latest`，仅 Apple/Xcode 原生编译与签名使用 `macos-latest`。<br>**远程 GitHub Actions CI 为 push 后异步兜底安全网**，严禁阻塞日常迭代等待远程 CI；若后续异步 CI 报错，**2 分钟内在 `main` 上 fix-forward**（仅公开 Release tag `v0.x.0` 或外部贡献者 PR 等待云端 CI）。 |
+| **3** | **PR 独占自取消 + `ci-gate` 零取消误红 + 严格路径过滤**<br>PR-only cancel, zero cancelled false-reds & path filtering | **强制并发策略**：所有工作流必须配置 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`（**严禁自取消 `main` 主干运行**）。<br>**强制 `ci-gate` 条件**：主 CI 末尾聚合 Job `name: CI Gate` 必须声明 `if: ${{ !cancelled() }}`（禁止 `if: always()`），彻底消除取消状态导致的假红灯。<br>多模块仓保留 `plan` 路径差量过滤（PR 跑极速快道 30–70s，`main` 异步跑全量 `-race -count=1` 与 E2E）。 |
+| **4** | **本地快发 vs 云端签名里程碑发布**<br>Local fast release vs. cloud signed milestones | 日常迭代优先走**本地快发**（`make release-local` / 直接部署）；云端 `release.yml` 仅作为异步通道，用于公开里程碑（`v0.x.0`）、多平台签名桌面安装包（含 Apple Notarization / Ed25519 签名与 SHA-256 校验和）及正式商业 `.fdbpkg` 发版。 |
+| **5** | **仅 Lockfile 变更预热缓存**<br>Lockfile-only cache warm | `cache-warm.yml` 仅在 lockfile（`go.sum`、`pnpm-lock.yaml`、`Cargo.lock` 等）或自身变更合入 `main` 时触发，外加每周定时（`cron: "0 4 * * 1"`）与 `workflow_dispatch`，同样使用 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`，严禁每次 push 重复预热。 |
+| **6** | **40 位 SHA 锁定 + 零凭据安全 + 仓库标准工件**<br>40-char SHA pinning, zero-credential & standard repo artifacts | 全部第三方 Action 必须锁定 **40 位 commit SHA**（附 `# vX` 注释）、`persist-credentials: false`、最小 `permissions`、全 Job `timeout-minutes`；严禁泄露凭据/私钥/`.env`/本机路径。<br>**每仓标准工件**：每个 FDBase 仓库统一维护精炼 `AGENTS.md`、`<=80` 行 `CODEBASE_MAP.md` 与统一本地快检入口 `make fast`（`scripts/fast-check.sh`）。 |
 
 ---
 
@@ -35,7 +35,7 @@ jobs:
 
 可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`、`check-workflow-security`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 `core/server` tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
 
-> **本地零延迟预检 CLI 与零漂移同步**：任意 FDBase 仓推送前可在 0.1s 内运行与 CI 规则完全同源的本地 CLI：
+> **本地零延迟预检 CLI 与零漂移同步**：任意 FDBase 仓推送前优先执行本仓 `make fast`（驱动 `scripts/fast-check.sh`，~10–20s），并可在 0.1s 内直接运行与 CI 规则完全同源的卫生 CLI：
 > `python3 ~/code/fdbase-dot-github/scripts/org_hygiene.py`（支持 `--json`、`--path-ignore`、`--yaml-ignore`）。仓库内嵌工作流脚本与 `scripts/` 单一事实源通过 `scripts/sync_workflows.py --check`（CI 强制零漂移校验）与 `scripts/sync_workflows.py --apply`（本地一键同步）保持完全一致。
 
 ### 2.2 Go 快慢双轨 CI (`reusable-go-ci.yml`)
@@ -105,7 +105,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [fitout-ci]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -193,7 +193,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -211,7 +211,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, go]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -240,7 +240,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -260,7 +260,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, pnpm]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -289,7 +289,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -308,7 +308,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, python]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -336,7 +336,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -354,7 +354,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, rust]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -386,7 +386,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -412,7 +412,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, android]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -440,7 +440,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -470,7 +470,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, ios]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -503,7 +503,7 @@ on:
 
 concurrency:
   group: cache-warm-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -523,7 +523,7 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -544,7 +544,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [hygiene, go]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -557,6 +557,16 @@ jobs:
             [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
           done
 ```
+
+### 4.8 仓库标准工件契约 / Standard Repo Artifacts (`AGENTS.md`, `CODEBASE_MAP.md`, `make fast`)
+
+每个 FDBase 仓库必须维护三项轻量标准工件，确保人类与 AI Agent 均能在 30 秒内上手并安全直推 `main`：
+
+| 工件 / Artifact | 规范要求 / Requirement |
+| :--- | :--- |
+| **`AGENTS.md`** | 精炼声明本仓定位、核心约束、常用本地命令与高危红线，避免冗长重复文档。 |
+| **`CODEBASE_MAP.md`** | **严格 `<=80` 行**，一目了然列出核心目录、关键入口与模块边界，供 Agent 零盲扫定位代码。 |
+| **`Makefile` (`make fast`) + `scripts/fast-check.sh`** | 可执行（`chmod +x`）、兼容 macOS 默认 **Bash 3.2**、支持 `--all` 全量参数；默认 `make fast` 在 ~10–20s 内完成零凭据卫生检查、语法/类型/快测验绿，是直推 `main` 前的唯一本地门禁。 |
 
 ---
 
@@ -580,7 +590,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions: { contents: read }
 jobs:
   fitout-ci:
@@ -592,7 +602,7 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [fitout-ci]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -617,12 +627,13 @@ jobs:
 | `outputs.slug` | `output` | — | `workflow_call.outputs.slug`：解析并校验后的 Fit-Out `slug`，供调用方下游发布/通知 Job 引用 |
 | `outputs.version` | `output` | — | `workflow_call.outputs.version`：解析后的 Fit-Out 版本号（如 `1.0.0`），供调用方下游发布/通知 Job 引用 |
 
-> **最小权限说明**：调用方工作流顶层保持 `permissions: { contents: read }`，仅在调用 `reusable-fitout-ci.yml` 的 Job 上声明 `permissions: { contents: write }`（用于 `v*` Tag 发布 GitHub Release）。若仓库启用分支 Ruleset，建议额外追加标准 5 行 `CI Gate` 聚合 Job（`needs: [fitout-ci]`、`if: always()`）供 Ruleset 稳定绑定。
+> **最小权限说明**：调用方工作流顶层保持 `permissions: { contents: read }`，仅在调用 `reusable-fitout-ci.yml` 的 Job 上声明 `permissions: { contents: write }`（用于 `v*` Tag 发布 GitHub Release）。若仓库启用分支 Ruleset，建议额外追加标准 5 行 `CI Gate` 聚合 Job（`needs: [fitout-ci]`、`if: ${{ !cancelled() }}`）供 Ruleset 稳定绑定。
 
 ---
 
-## 6. 分支保护推荐配置 / Recommended Branch Ruleset
+## 6. 分支保护与直推协同 / Recommended Branch Ruleset & Trunk-Based Governance
 
-在仓库 `Settings → Rules → Rulesets` 为 `main` 启用最小确定性保护：
+在仓库 `Settings → Rules → Rulesets` 为 `main` 启用最小确定性保护（兼顾 AI-Native 主干直推与外部 PR 安全门禁）：
 - 禁止删除 `main` (`deletion`)、禁止强推 (`non_fast_forward`)
-- Required status checks：仅绑定 **`CI Gate`**（严禁绑定 `AI Independent Audit` 或内部细粒度 Job 名）
+- Required status checks：仅绑定单一稳定检查 **`CI Gate`**（严禁绑定 `AI Independent Audit` 或内部细粒度 Job 名）；外部贡献者 PR 与公开里程碑 Tag 必须等待 `CI Gate` 变绿
+- 内部维护者日常迭代遵循主干快车道：本地 `make fast`（~10–20s）验绿后直推 `main`，云端 CI 异步兜底（若报错 2 分钟内直接在 `main` 上 fix-forward）
