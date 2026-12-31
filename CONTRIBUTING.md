@@ -6,9 +6,9 @@ Thank you for contributing to [`github.com/fdbase`](https://github.com/fdbase)! 
 
 FDBase repositories follow a clear tiered licensing model owned by **Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司)**:
 
-- **Core & Clients (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](https://github.com/fdbase/.github/blob/main/docs/COMMERCIAL_LICENSE.md)).
-- **Ecosystem SDKs, Plugins, Office Engine Kit, Templates & Registry (`server/pkg/extsdk`, `sdk/*`, `fdbase/plugins`)**: pure **Apache License 2.0** (governed strictly by standard Apache-2.0 with zero commercial additional conditions).
-- **Website, Brand Assets & Commercial Fit-Out Showrooms (`fdbase/site`, private `fdbase/fitouts`)**: **All Rights Reserved / Proprietary**.
+- **Core & Official Clients (`fdbase/fdbase`: `server/`, `apps/{web,desktop,ios,android}/`)**: **[FDBase Open Source License](https://github.com/fdbase/fdbase/blob/main/LICENSE)** (Apache License 2.0 with Additional Conditions — free for personal use, single-organization internal deployment, and single-client delivery with official branding preserved; commercial white-labeling, multi-tenant SaaS hosting, and OEM/competitive repackaging require a [Commercial License](https://github.com/fdbase/.github/blob/main/docs/COMMERCIAL_LICENSE.md)).
+- **Ecosystem SDKs, Official Plugins, Templates & Registry (`fdbase/fdbase`: `plugins/`, `sdk/*`, and `fdbase/.github`)**: pure **Apache License 2.0** (governed strictly by standard Apache-2.0 with zero commercial additional conditions).
+- **Website, Brand Assets & Commercial Fit-Out Showrooms (`fdbase/fdbase`: `site/`, brand assets, and private `fdbase/fitouts`)**: **All Rights Reserved / Proprietary**.
 
 By submitting a Pull Request or Contribution to any FDBase repository, you agree to the repository's `LICENSE` (including its Contributor Terms) and [`TRADEMARK.md`](https://github.com/fdbase/.github/blob/main/TRADEMARK.md).
 

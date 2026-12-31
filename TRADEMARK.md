@@ -1,7 +1,7 @@
 # FDBase Trademark Policy / FDBase 商标使用政策
 
 > **商标权人（Trademark Owner）**：**宁波星核创智科技有限公司**（Ningbo Xinghe Chuangzhi Technology Co., Ltd.）  
-> **与开源协议的关系（Relation to Open-Source Licenses）**：与标准 Apache License 2.0 第 6 条（Trademarks）一致，商标使用政策仅规范品牌字标与图形标志的指称边界，**绝不缩减或改变纯 Apache-2.0 生态仓库（如 `fdbase/plugins` 含 `officekit/`、`templates/`、`themes/`、`registry/` 及各语言 `extsdk`/`sdk`）已授予的纯正 Apache-2.0 著作权与专利许可**。
+> **与开源协议的关系（Relation to Open-Source Licenses）**：与标准 Apache License 2.0 第 6 条（Trademarks）一致，商标使用政策仅规范品牌字标与图形标志的指称边界，**绝不缩减或改变纯 Apache-2.0 生态组件（如 `fdbase/fdbase` 下的 `plugins/`、`templates/`、`themes/`、`registry/` 及各语言 SDK，以及 `fdbase/.github`）已授予的纯正 Apache-2.0 著作权与专利许可**。
 
 ---
 

@@ -14,12 +14,8 @@ Need help with FDBase? Use the channel that best matches your question:
 
 ## Repository Map
 
-- **Core server, Web OS, CLI & OSDK**: [`fdbase/fdbase`](https://github.com/fdbase/fdbase/issues)
-- **Desktop app & Rust edge daemon**: [`fdbase/desktop`](https://github.com/fdbase/desktop/issues)
-- **iOS native app**: [`fdbase/ios`](https://github.com/fdbase/ios/issues)
-- **Android native app**: [`fdbase/android`](https://github.com/fdbase/android/issues)
-- **Official plugins, `officekit/`, `templates/`, `themes/` & signed `registry/`**: [`fdbase/plugins`](https://github.com/fdbase/plugins/issues)
-- **Website & release edge gateway**: [`fdbase/site`](https://github.com/fdbase/site/issues)
+- **FDBase 6-in-1 Monorepo (`server/`, `plugins/`, `apps/{web,desktop,ios,android}/`, `site/`)**: [`fdbase/fdbase`](https://github.com/fdbase/fdbase/issues)
+- **Organization CI/CD standards, reusable workflows & governance**: [`fdbase/.github`](https://github.com/fdbase/.github/issues)
 
 ## Release & Security Feeds
 

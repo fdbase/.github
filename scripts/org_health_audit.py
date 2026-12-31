@@ -28,7 +28,7 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 ORG = "fdbase"
-PURE_APACHE_REPOS = {"plugins", ".github"}
+PURE_APACHE_REPOS = {".github"}
 DEPRECATED_NODE20_SHAS = {
     "b906affcce14559ad1aafd4ab0e942779e9f58b1": "pnpm/action-setup@v4 (node20)",
     "ea165f8d65b6e75b540449e92b4886f43607fa02": "actions/upload-artifact@v4 (node20)",

@@ -32,7 +32,7 @@ Automatically inherited by every current and future repository under `github.com
 
 ## Scoped Licensing Reference (Isolated from Root Projection)
 
-- [docs/COMMERCIAL_LICENSE.md](docs/COMMERCIAL_LICENSE.md) — Commercial licensing guide strictly scoped to repositories declaring `FDBase Open Source License` (`fdbase/fdbase`, `fdbase/desktop`, `fdbase/ios`, `fdbase/android`). Stored under `docs/` rather than repository root so GitHub Default Community Health Files never auto-project commercial terms onto pure **Apache-2.0** ecosystem repositories (`fdbase/plugins`, `fdbase/.github`).
+- [docs/COMMERCIAL_LICENSE.md](docs/COMMERCIAL_LICENSE.md) — Commercial licensing guide strictly scoped to core and official client components declaring `FDBase Open Source License` (`fdbase/fdbase`: `server/` and `apps/{web,desktop,ios,android}/`). Stored under `docs/` rather than repository root so GitHub Default Community Health Files never auto-project commercial terms onto pure **Apache-2.0** ecosystem assets (`fdbase/.github`, plus `plugins/` and SDK subdirectories inside `fdbase/fdbase`).
 
 ## Reusable Workflows Matrix
 

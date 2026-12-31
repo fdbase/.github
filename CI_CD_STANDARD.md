@@ -1,6 +1,6 @@
 # FDBase Organization CI/CD Standard (AI-Native Trunk-Based · DECISIONS #23)
 
-> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下统一 8 仓拓扑（DECISIONS #45：`fdbase`、`desktop`、`ios`、`android`、`plugins`、`site`、私有商业 `fitouts`、`.github`）及未来新增扩展/工具仓。
+> **适用范围 / Scope**：[`github.com/fdbase`](https://github.com/fdbase) 组织下统一 6 合 1 Monorepo（`fdbase/fdbase`：`server/`、`plugins/`、`apps/{web,desktop,ios,android}/`、`site/`）、私有商业精装仓 `fdbase/fitouts`、组织治理仓 `fdbase/.github` 及未来新增扩展/工具仓。
 >
 > **English Summary**: Every repository under `github.com/fdbase` follows our **AI-Native Trunk-Based Fast Iteration Standard** — ultra-fast local deterministic verification (`make fast`, ~10–20s), direct push to `main` for single-track work, Worktree isolation for parallel/large (>3m) work, async post-push GitHub-hosted CI as a safety net (PR-only cancellation, zero cancelled false-reds), local fast releases for daily iteration with cloud `release.yml` for signed public milestones, and non-negotiable 40-char SHA pinning & zero-credential security.
 
@@ -72,7 +72,7 @@ jobs:
 
 ### 2.4 权威扩展与本体一致性门禁 (`reusable-conformance.yml`)
 
-供生态仓库（如纯 Rust `fdbase/plugins` 及第三方插件/模板仓）一键调用主仓 Rust `fdbase-conformance` 校验全部 `fdbase-extension.json`、`ontology.json` / `ontology.yaml`、可选 `fitout.json` 与 `openapi.json`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
+供生态模块与第三方插件/模板仓（如 `fdbase/fdbase` 下的 `plugins/` 及第三方扩展仓）一键调用主仓 Rust `fdbase-conformance` 校验全部 `fdbase-extension.json`、`ontology.json` / `ontology.yaml`、可选 `fitout.json` 与 `openapi.json`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
 
 ```yaml
 jobs:
@@ -368,11 +368,11 @@ jobs:
           done
 ```
 
-### 4.5 Native Mobile Repositories (Standalone `fdbase/android` & `fdbase/ios`)
+### 4.5 Native Mobile Clients (`apps/android/` & `apps/ios/`)
 
-Android (`fdbase/android`) and iOS (`fdbase/ios`) live in independent pure-native repositories so each platform runs its own deterministic CI without cross-platform path-filter bloat:
+Android (`apps/android/` in `fdbase/fdbase`) and iOS (`apps/ios/` in `fdbase/fdbase`) run deterministic platform-specific CI jobs (with path filtering in the monorepo or standalone templates for downstream mobile forks):
 
-#### Android (`fdbase/android` — `ubuntu-latest`, JDK 21)
+#### Android (`apps/android/` — `ubuntu-latest`, JDK 21)
 
 ```yaml
 name: CI
@@ -426,7 +426,7 @@ jobs:
           done
 ```
 
-#### iOS (`fdbase/ios` — `macos-latest`, Swift 6 / Xcode)
+#### iOS (`apps/ios/` — `macos-latest`, Swift 6 / Xcode)
 
 ```yaml
 name: CI
@@ -509,7 +509,7 @@ permissions:
   contents: read
 ```
 
-### 4.7 Pure-Rust Plugin & Sidecar Suite (`fdbase/plugins`)
+### 4.7 Pure-Rust Plugin & Sidecar Suite (`plugins/` & Third-Party Plugin Repos)
 
 ```yaml
 name: CI

@@ -675,7 +675,7 @@ class TestControlPlaneAndParity(unittest.TestCase):
             [{"url": "https://fdbase.com", "status": 200, "ok": True, "note": "OK"}],
             [{"repo": "fdbase/.github", "license": "Apache-2.0", "health": "100%", "workflows": 8, "unpinned": 0, "self_hosted": 0, "node20": "clean"}],
             [],
-            ["fdbase/site: deprecated Node 20 action(s)"],
+            ["fdbase/fdbase: deprecated Node 20 action(s)"],
         )
         self.assertIn("FDBase Organization Health & Drift Sentinel", md)
         self.assertIn("https://fdbase.com", md)
