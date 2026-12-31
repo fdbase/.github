@@ -33,7 +33,7 @@ jobs:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 ```
 
-可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`、`check-workflow-security`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 `core/server` tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
+可选参数：`check-yaml`、`check-json`、`check-sha-pins`、`check-secrets`、`check-local-paths`、`forbid-self-hosted`、`check-workflow-security`（均为 boolean，默认 `true`），`yaml-ignore-regex`、`path-ignore-regex`、`timeout-minutes`（默认 `8`），以及可选的权威清单校验 `conformance-manifests`（如 `"**/fdbase-extension.json"`，内置基于 Rust `Cargo.toml`/`Cargo.lock`/`crates`/`bins` 组合 tree hash 的编译产物缓存）与 `core-ref`（默认 `"main"`）。
 
 > **本地零延迟预检 CLI 与零漂移同步**：任意 FDBase 仓推送前优先执行本仓 `make fast`（驱动 `scripts/fast-check.sh`，~10–20s），并可在 0.1s 内直接运行与 CI 规则完全同源的卫生 CLI：
 > `python3 ~/code/fdbase-dot-github/scripts/org_hygiene.py`（支持 `--json`、`--path-ignore`、`--yaml-ignore`）。仓库内嵌工作流脚本与 `scripts/` 单一事实源通过 `scripts/sync_workflows.py --check`（CI 强制零漂移校验）与 `scripts/sync_workflows.py --apply`（本地一键同步）保持完全一致。
@@ -51,7 +51,7 @@ jobs:
       mode: "auto" # auto | fast | full
 ```
 
-可选参数：`go-version`、`go-version-file`、`race`（`auto` | `true` | `false`，默认 `auto`）、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cgo-enabled`（如 `"0"`）、`extra-command`、`conformance-manifests`（如 `"**/fdbase-extension.json"`，支持 `GOTOOLCHAIN=auto` 与编译产物缓存）、`core-ref`（默认 `"main"`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
+可选参数：`go-version`、`go-version-file`、`race`（`auto` | `true` | `false`，默认 `auto`）、`test-packages`（默认 `./...`）、`test-parallel`（默认 `4`）、`run-vet`（默认 `true`）、`cgo-enabled`（如 `"0"`）、`extra-command`、`conformance-manifests`（如 `"**/fdbase-extension.json"`，基于 Rust `fdbase-conformance` 与 Cargo 编译产物缓存）、`core-ref`（默认 `"main"`）、`cache-key-files`（默认 `**/go.sum`）、`timeout-minutes`（默认 `12`）。
 
 ### 2.3 Node 22 + pnpm 12 CI (`reusable-pnpm-ci.yml`)
 
@@ -72,7 +72,7 @@ jobs:
 
 ### 2.4 权威扩展与本体一致性门禁 (`reusable-conformance.yml`)
 
-供生态仓库（如 `fdbase/plugins` 及第三方插件/模板仓）一键调用主仓 `fdbase-conformance` 校验全部 `fdbase-extension.json` 与 `ontology.yaml`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
+供生态仓库（如纯 Rust `fdbase/plugins` 及第三方插件/模板仓）一键调用主仓 Rust `fdbase-conformance` 校验全部 `fdbase-extension.json`、`ontology.json` / `ontology.yaml`、可选 `fitout.json` 与 `openapi.json`，彻底消除本地宽松校验脚本漏检宿主保留事件或契约漂移：
 
 ```yaml
 jobs:
@@ -83,7 +83,7 @@ jobs:
       check-ontology: true
 ```
 
-可选参数：`manifest-glob`（默认 `"**/fdbase-extension.json"`）、`ontology-glob`（默认 `"**/ontology.yaml"`）、`check-ontology`（默认 `true`）、`exclude-regex`、`require-match`（默认 `true`）、`core-ref`（默认 `"main"`）、`timeout-minutes`（默认 `10`）。
+可选参数：`manifest-glob`（默认 `"**/fdbase-extension.json"`）、`ontology-glob`（默认 `"**/ontology.json, **/ontology.yaml"`）、`fitout-glob`（默认 `""`）、`openapi-glob`（默认 `""`）、`check-ontology`（默认 `true`）、`exclude-regex`、`require-match`（默认 `true`）、`core-ref`（默认 `"main"`）、`timeout-minutes`（默认 `15`）。
 
 ### 2.5 商业行业精装样板房 CI 与发版流水线 (`reusable-fitout-ci.yml`)
 
@@ -131,7 +131,7 @@ jobs:
       mode: "auto" # auto | fast | full
 ```
 
-可选参数：`working-directory`（默认 `"."`）、`mode`（`auto` | `fast` | `full`）、`run-fmt`（默认 `true`）、`run-clippy`（默认 `true`）、`test-args`（默认 `"--workspace"`）、`extra-command`、`timeout-minutes`（默认 `15`）。
+可选参数：`working-directory`（默认 `"."`）、`mode`（`auto` | `fast` | `full`）、`run-fmt`（默认 `true`）、`run-clippy`（默认 `true`）、`test-args`（默认 `"--workspace"`）、`extra-command`、`conformance-manifests`（可选，如 `"**/fdbase-extension.json"`，调用 Rust `fdbase-conformance manifest --path`）、`core-ref`（默认 `"main"`）、`timeout-minutes`（默认 `15`）。
 
 ### 2.7 Python 可复用 CI (`reusable-python-ci.yml`)
 
@@ -509,7 +509,7 @@ permissions:
   contents: read
 ```
 
-### 4.7 Go Ecosystem Plugin & Sidecar Suite (`fdbase/plugins`)
+### 4.7 Pure-Rust Plugin & Sidecar Suite (`fdbase/plugins`)
 
 ```yaml
 name: CI
@@ -532,28 +532,26 @@ jobs:
   hygiene:
     uses: fdbase/.github/.github/workflows/reusable-hygiene.yml@main
 
-  go:
-    uses: fdbase/.github/.github/workflows/reusable-go-ci.yml@main
+  rust:
+    uses: fdbase/.github/.github/workflows/reusable-rust-ci.yml@main
     with:
       working-directory: "."
       mode: "auto"
-      cgo-enabled: "0"
-      race: "auto" # pure-Go static check; set "true" to add a separate CGO_ENABLED=1 -race pass on main
       conformance-manifests: "**/fdbase-extension.json"
 
   ci-gate:
     name: CI Gate
-    needs: [hygiene, go]
+    needs: [hygiene, rust]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           RES_HYGIENE: ${{ needs.hygiene.result }}
-          RES_GO: ${{ needs.go.result }}
+          RES_RUST: ${{ needs.rust.result }}
         run: |
           set -euo pipefail
-          for res in "${RES_HYGIENE}" "${RES_GO}"; do
+          for res in "${RES_HYGIENE}" "${RES_RUST}"; do
             [[ "${res}" == "success" || "${res}" == "skipped" ]] || exit 1
           done
 ```
@@ -576,9 +574,9 @@ jobs:
 
 `fdbase/fitouts` 必须零 Fork、零重编译 `fdbased`，通过 `bundle_dir` 矩阵调用同组织公开仓 `fdbase/.github` 提供的可复用工作流 `reusable-fitout-ci.yml` 执行三段确定性门禁与私有发版（完全兼容 Private 私有仓权限与 `PROPRIETARY`/`UNLICENSED` 商业许可证清单）：
 
-1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 兼容 `PROPRIETARY`/`UNLICENSED` 商业 `license` 校验 → 匿名浅拉取公开仓 `fdbase/fdbase`（`core_ref`，避免 Private 仓 `GITHUB_TOKEN` 跨仓 403）编译 `fdbase-conformance` 与 `fdbase` CLI → 依次执行 `fdbase-conformance manifest fdbase-extension.json`、`fdbase-conformance ontology ontology.yaml`（存在时）、`fdbase-conformance fitout .`（**强制 `PASS Gold`**），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时执行 `fdbase eval run`。
-2. **`deterministic-pack-verify`**：使用隔离临时 Ed25519 密钥对两次打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase fitout verify --require-signature` 与包级 Gold 验房通过 → 翻转 1 字节验证 **硬拒绝**。
-3. **`release-bundle`**（仅 `refs/tags/v*`、`refs/tags/<slug>/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY` 签发正式商业交付包 `<slug>-<ver>.fdbpkg` 并校验签名与唯一校验文件 `<slug>-<ver>.sha256`（单包仓及 `<slug>/v*` Tag 同步产出 `SHA256SUMS.txt`，避免 Monorepo 并发全局 `v*` Tag 文件名冲突），上传私有 Workflow Artifact 并在匹配 Tag 上自动发布私有 GitHub Release（仅限组织内部/授权 FDE 下载交付，严禁公开传播）。
+1. **`hygiene-and-conformance`**：零明文密钥/零本机路径/JSON & YAML 语法/40 位 Action SHA 卫生检查 → 兼容 `PROPRIETARY`/`UNLICENSED` 商业 `license` 校验 → 匿名浅拉取公开仓 `fdbase/fdbase`（`core_ref`，避免 Private 仓 `GITHUB_TOKEN` 跨仓 403）编译 Rust `fdbase-conformance` 与 `fdbase-updater` → 依次执行 `fdbase-conformance manifest --path fdbase-extension.json`、`fdbase-conformance ontology --path`（支持 `ontology.json` 与 `ontology.yaml`）、`fdbase-conformance fitout --path fitout.json --json`（校验 `passed == true && failed_count == 0` 含 RFC 7396 L5 保留检查），以及在 `run_eval: true` 且存在 `evals/*.yaml` 时校验 eval 套件并运行包内单测。
+2. **`deterministic-pack-verify`**：使用 Rust `fdbase-updater keygen` 生成隔离临时 Ed25519 密钥对 → 两次确定性打包 `.fdbpkg` 验证 **SHA-256 比特级完全一致** → 离线 `fdbase-updater sign` + `fdbase-updater verify` 与 `fdbase-conformance fitout` 通过 → 翻转 1 字节验证 **硬拒绝**。
+3. **`release-bundle`**（仅 `refs/tags/v*`、`refs/tags/<slug>/v*` 或 `pack_release: true` 时触发）：使用可选 Secret `FITOUT_SIGNING_KEY`（兼容 32 字节 Rust 种子与 64 字节旧私钥）经 `fdbase-updater sign`/`verify` 签发正式商业交付包 `<slug>-<ver>.fdbpkg` + `.sig` 并产出唯一校验文件 `<slug>-<ver>.sha256`（单包仓及 `<slug>/v*` Tag 同步产出 `SHA256SUMS.txt`，避免 Monorepo 并发全局 `v*` Tag 文件名冲突），上传私有 Workflow Artifact 并在匹配 Tag 上自动发布私有 GitHub Release（仅限组织内部/授权 FDE 下载交付，严禁公开传播）。
 
 ### 5.1 标准调用示例（`.github/workflows/ci-release.yml`）
 
@@ -619,8 +617,8 @@ jobs:
 | :--- | :--- | :--- | :--- |
 | `with.fitout_slug` | `string` | `""` | 可选；传值时强校验与 `fitout.json` / `fdbase-extension.json` 的 `slug` 严格一致，留空自动读取 `fitout.json` |
 | `with.bundle_dir` | `string` | `"."` | 可选；Fit-Out 包在仓库内的相对子目录（单包仓默认 `"."`，`fdbase/fitouts` Monorepo 传 `"fitout-law-firm"` 等） |
-| `with.core_ref` | `string` | `"main"` | 拉取 `fdbase/fdbase` 编译 `fdbase-conformance` 与 `fdbase` CLI 的分支、Tag 或 Commit SHA（内置基于 `core/server` tree hash 的编译产物缓存） |
-| `with.run_eval` | `boolean` | `true` | 当仓库存在 `evals/*.yaml`（或 `*.yml`）时执行 `fdbase eval run` |
+| `with.core_ref` | `string` | `"main"` | 拉取 `fdbase/fdbase` 编译 Rust `fdbase-conformance` 与 `fdbase-updater` 的分支、Tag 或 Commit SHA（内置基于 `Cargo.toml`/`Cargo.lock`/`crates`/`bins` tree hash 的编译产物缓存） |
+| `with.run_eval` | `boolean` | `true` | 当仓库存在 `evals/*.yaml`（或 `*.yml`）时校验 eval 套件并运行包内单测 |
 | `with.pack_release` | `boolean` | `false` | 设为 `true` 时在非 Tag 分支也产出 `<slug>-<ver>.fdbpkg` + `<slug>-<ver>.sha256` Artifact（`v*` 与 `<slug>/v*` Tag 自动触发） |
 | `with.publish_release` | `boolean` | `true` | 设为 `true` 时在匹配 Tag 上自动发布 GitHub Release（设为 `false` 仅上传私有 Workflow Artifact） |
 | `secrets.FITOUT_SIGNING_KEY` | `secret` | 可选 | Base64 编码的 Ed25519 私钥（64 字节私钥或 32 字节种子）；配置后强制 `--require-signature` 验签，未配置则打包未签名确定性归档并发出 Warning |

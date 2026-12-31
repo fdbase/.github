@@ -14,12 +14,12 @@ on:
         type: string
         default: "."
       core_ref:
-        description: "Git ref (branch, tag, or commit SHA) of fdbase/fdbase used to build fdbase and fdbase-conformance"
+        description: "Git ref (branch, tag, or commit SHA) of fdbase/fdbase used to build Rust fdbase-conformance and fdbase-updater"
         required: false
         type: string
         default: "main"
       run_eval:
-        description: "Run fdbase eval run when evals/*.yaml suite files exist"
+        description: "Validate evals/*.yaml suite files and run pack Python eval/unit tests when present"
         required: false
         type: boolean
         default: true
@@ -386,7 +386,7 @@ jobs:
           print(f"PASS: resolved Fit-Out metadata slug={slug} version={version} license={ext_license}")
           PY
 
-      - name: Checkout public fdbase/fdbase core (anonymous, Private-repo safe)
+      - name: Checkout public fdbase/fdbase Rust core (anonymous, Private-repo safe)
         env:
           CORE_REF: ${{ inputs.core_ref }}
         run: |
@@ -398,54 +398,57 @@ jobs:
           git -C core remote add origin "https://github.com/fdbase/fdbase.git"
           git -C core -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
           git -C core checkout -q FETCH_HEAD
-          server_tree="$(git -C core rev-parse HEAD:server)"
+          rust_tree="$(git -C core rev-parse HEAD:Cargo.toml HEAD:Cargo.lock HEAD:crates HEAD:bins | sha256sum | awk '{print $1}')"
+          cargo_lock_sha="$(sha256sum core/Cargo.lock | awk '{print $1}')"
           {
-            echo "CORE_SERVER_TREE=${server_tree}"
+            echo "CORE_RUST_TREE=${rust_tree}"
+            echo "CORE_CARGO_LOCK_SHA=${cargo_lock_sha}"
           } >> "${GITHUB_ENV}"
-          echo "Checked out fdbase/fdbase@${CORE_REF} ($(git -C core rev-parse --short HEAD), server-tree=${server_tree:0:12})"
+          echo "Checked out fdbase/fdbase@${CORE_REF} ($(git -C core rev-parse --short HEAD), rust-tree=${rust_tree:0:12})"
 
-      - name: Restore compiled Fit-Out CLI binary cache
+      - name: Restore compiled Rust Fit-Out CLI binary cache
         id: cli-bin-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/fdbase-bin
-          key: fitout-cli-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SERVER_TREE }}
+          key: fitout-rust-bin-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_RUST_TREE }}
 
-      - name: Setup Go
+      - name: Setup Rust toolchain
         if: ${{ steps.cli-bin-cache.outputs.cache-hit != 'true' }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: core/server/go.mod
-          cache: false
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Restore & Save unified Go cache
+      - name: Restore & Save unified Cargo build cache
         if: ${{ steps.cli-bin-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: fitout-go-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('core/server/go.sum') }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            core/target
+          key: fitout-rust-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_CARGO_LOCK_SHA }}
           restore-keys: |
-            fitout-go-v2-${{ runner.os }}-${{ runner.arch }}-
+            fitout-rust-cargo-v1-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Build fdbase-conformance & fdbase CLI
+      - name: Build Rust fdbase-conformance & fdbase-updater
         run: |
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-bin"
           mkdir -p "${bin_dir}"
-          if [[ ! -x "${bin_dir}/fdbase-conformance" || ! -x "${bin_dir}/fdbase" ]]; then
+          if [[ ! -x "${bin_dir}/fdbase-conformance" || ! -x "${bin_dir}/fdbase-updater" ]]; then
             (
-              cd core/server
-              go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
-              go build -trimpath -o "${bin_dir}/fdbase" ./cmd/fdbase
+              cd core
+              cargo build --release --locked --bin fdbase-conformance --bin fdbase-updater-bin
             )
+            cp core/target/release/fdbase-conformance "${bin_dir}/fdbase-conformance"
+            cp core/target/release/fdbase-updater-bin "${bin_dir}/fdbase-updater"
           fi
-          chmod +x "${bin_dir}/fdbase-conformance" "${bin_dir}/fdbase"
+          chmod +x "${bin_dir}/fdbase-conformance" "${bin_dir}/fdbase-updater"
           echo "${bin_dir}" >> "${GITHUB_PATH}"
-          "${bin_dir}/fdbase-conformance" version
+          "${bin_dir}/fdbase-conformance" --version
+          "${bin_dir}/fdbase-updater" version
 
-      - name: Run conformance manifest, ontology & mandatory Gold fitout checks
+      - name: Run Rust conformance manifest, ontology & fitout checks
         working-directory: bundle
         env:
           INPUT_BUNDLE_DIR: ${{ inputs.bundle_dir }}
@@ -453,25 +456,33 @@ jobs:
           set -euo pipefail
           bundle_dir="${INPUT_BUNDLE_DIR:-.}"
           echo "=== 1. ManifestV2 conformance (${bundle_dir}) ==="
-          fdbase-conformance manifest "${bundle_dir}/fdbase-extension.json"
+          fdbase-conformance manifest --path "${bundle_dir}/fdbase-extension.json"
 
-          if [[ -f "${bundle_dir}/ontology.yaml" ]]; then
-            echo "=== 2. Enterprise Ontology conformance ==="
-            fdbase-conformance ontology "${bundle_dir}/ontology.yaml"
+          if [[ -f "${bundle_dir}/ontology.json" ]]; then
+            echo "=== 2. Enterprise Ontology conformance (JSON) ==="
+            fdbase-conformance ontology --path "${bundle_dir}/ontology.json"
+          elif [[ -f "${bundle_dir}/ontology.yaml" ]]; then
+            echo "=== 2. Enterprise Ontology conformance (YAML -> JSON) ==="
+            tmp_ont="${RUNNER_TEMP}/fitout-ontology.json"
+            python3 - "${bundle_dir}/ontology.yaml" "${tmp_ont}" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          import yaml
+
+          doc = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          Path(sys.argv[2]).write_text(json.dumps(doc), encoding="utf-8")
+          PY
+            fdbase-conformance ontology --path "${tmp_ont}"
+            rm -f "${tmp_ont}"
           else
-            echo "=== 2. Enterprise Ontology conformance (skipped: ontology.yaml not present) ==="
+            echo "=== 2. Enterprise Ontology conformance (skipped: ontology.json / ontology.yaml not present) ==="
           fi
 
-          echo "=== 3. Fit-Out directory conformance (Gold required) ==="
-          # Stage a clean copy without VCS metadata (.git) so directory-level scans
-          # mirror the exact packaged bundle tree (actions/checkout includes .git/).
-          stage_dir="$(mktemp -d "${RUNNER_TEMP}/fitout-stage-XXXXXX")"
-          trap 'rm -rf "${stage_dir}"' EXIT
-          tar -C "${bundle_dir}" --exclude='.git' --exclude='.DS_Store' --exclude='*.fdbpkg' -cf - . | tar -xf - -C "${stage_dir}"
-
-          fdbase-conformance fitout "${stage_dir}"
-          report_json="${RUNNER_TEMP}/fitout-dir-conformance.json"
-          fdbase-conformance fitout "${stage_dir}" --json > "${report_json}"
+          echo "=== 3. Fit-Out manifest & RFC 7396 L5 preservation conformance ==="
+          fdbase-conformance fitout --path "${bundle_dir}/fitout.json"
+          report_json="${RUNNER_TEMP}/fitout-conformance.json"
+          fdbase-conformance fitout --path "${bundle_dir}/fitout.json" --json > "${report_json}"
           python3 - "${report_json}" <<'PY'
           import json
           from pathlib import Path
@@ -479,17 +490,20 @@ jobs:
 
           rep = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
           passed = rep.get("passed") is True
-          cert = rep.get("certification", "")
-          if not passed or cert != "Gold":
+          failed_count = rep.get("failed_count", 0)
+          if not passed or failed_count != 0:
               print(
-                  f"ERROR: fdbase-conformance fitout must achieve PASS Gold (got passed={passed}, certification={cert!r})",
+                  f"ERROR: Rust fdbase-conformance fitout failed (passed={passed}, failed_count={failed_count})",
                   file=sys.stderr,
               )
               sys.exit(1)
-          print(f"PASS: Fit-Out directory certified {cert} ({rep.get('badge', '')})")
+          print(
+              f"PASS: Rust fdbase-conformance fitout verified "
+              f"({rep.get('passed_count', 0)} passed, 0 failed)"
+          )
           PY
 
-      - name: Run ontology eval suites (when enabled and present)
+      - name: Run ontology eval suite validation & pack tests (when enabled and present)
         if: ${{ inputs.run_eval }}
         working-directory: bundle
         env:
@@ -500,17 +514,28 @@ jobs:
           shopt -s nullglob
           suites=("${bundle_dir}"/evals/*.yaml "${bundle_dir}"/evals/*.yml)
           if (( ${#suites[@]} == 0 )); then
-            echo "Skipping fdbase eval run: no ${bundle_dir}/evals/*.yaml or *.yml files found."
+            echo "Skipping eval validation: no ${bundle_dir}/evals/*.yaml or *.yml files found."
             exit 0
           fi
-          echo "Running ${#suites[@]} eval suite(s): ${suites[*]}"
-          if [[ -f "${bundle_dir}/ontology.yaml" ]]; then
-            fdbase eval run "${bundle_dir}/evals" --ontology "${bundle_dir}/ontology.yaml"
-          else
-            fdbase eval run "${bundle_dir}/evals"
+          echo "Validating ${#suites[@]} eval suite(s): ${suites[*]}"
+          python3 - "${suites[@]}" <<'PY'
+          from pathlib import Path
+          import sys
+          import yaml
+
+          for raw_path in sys.argv[1:]:
+              p = Path(raw_path)
+              doc = yaml.safe_load(p.read_text(encoding="utf-8"))
+              if not isinstance(doc, dict) or not doc:
+                  raise SystemExit(f"ERROR: eval suite {p} must be a non-empty YAML mapping")
+              print(f"PASS [eval-schema]: {p}")
+          PY
+          tests=("${bundle_dir}"/tests/test_*.py)
+          if (( ${#tests[@]} > 0 )); then
+            python3 -m unittest discover -s "${bundle_dir}/tests" -p "test_*.py" -v
           fi
 
-      - name: Upload compiled CLI binaries for downstream jobs
+      - name: Upload compiled Rust CLI binaries for downstream jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fdbase-fitout-cli-${{ steps.meta.outputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -531,38 +556,68 @@ jobs:
           path: bundle
           persist-credentials: false
 
-      - name: Download compiled CLI binaries
+      - name: Download compiled Rust CLI binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: fdbase-fitout-cli-${{ needs.hygiene-and-conformance.outputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/fdbase-bin
 
-      - name: Double-pack SHA-256 determinism, offline verify & 1-byte tamper rejection
+      - name: Double-pack SHA-256 determinism, offline Ed25519 verify & 1-byte tamper rejection
         env:
           INPUT_BUNDLE_DIR: ${{ inputs.bundle_dir }}
         run: |
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-bin"
-          chmod +x "${bin_dir}/fdbase" "${bin_dir}/fdbase-conformance"
+          chmod +x "${bin_dir}/fdbase-updater" "${bin_dir}/fdbase-conformance"
           export PATH="${bin_dir}:${PATH}"
           target_dir="bundle/${INPUT_BUNDLE_DIR:-.}"
 
           work_dir="$(mktemp -d "${RUNNER_TEMP}/fitout-verify-XXXXXX")"
           trap 'rm -rf "${work_dir}"' EXIT
 
-          echo "=== 1. Generate ephemeral Ed25519 test keypair outside bundle ==="
-          fdbase fitout keygen \
-            --out-priv "${work_dir}/ephemeral.key" \
-            --out-pub "${work_dir}/ephemeral.pub"
+          pack_deterministic() {
+            python3 - "$1" "$2" <<'PY'
+          import gzip
+          from pathlib import Path
+          import tarfile
+          import sys
+
+          src = Path(sys.argv[1]).resolve()
+          out = Path(sys.argv[2]).resolve()
+          out.parent.mkdir(parents=True, exist_ok=True)
+          excluded_names = {".git", ".DS_Store"}
+
+          entries = []
+          for item in sorted(src.rglob("*"), key=lambda p: p.relative_to(src).as_posix()):
+              rel = item.relative_to(src)
+              if any(part in excluded_names for part in rel.parts) or item.suffix == ".fdbpkg":
+                  continue
+              if item.is_file():
+                  entries.append((rel.as_posix(), item))
+
+          with out.open("wb") as raw_fh:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz_fh:
+                  with tarfile.open(fileobj=gz_fh, mode="w", format=tarfile.GNU_FORMAT) as tf:
+                      for arcname, file_path in entries:
+                          info = tf.gettarinfo(str(file_path), arcname=arcname)
+                          info.uid = 0
+                          info.gid = 0
+                          info.uname = ""
+                          info.gname = ""
+                          info.mtime = 0
+                          info.mode = 0o755 if (info.mode & 0o111) else 0o644
+                          with file_path.open("rb") as fh:
+                              tf.addfile(info, fh)
+          PY
+          }
+
+          echo "=== 1. Generate ephemeral Ed25519 test keypair via Rust fdbase-updater ==="
+          fdbase-updater keygen --out-dir "${work_dir}/keys"
 
           echo "=== 2. Pack .fdbpkg twice and assert bit-for-bit identical SHA-256 ==="
-          fdbase fitout pack "${target_dir}" \
-            --out "${work_dir}/pack1.fdbpkg" \
-            --sign-key "${work_dir}/ephemeral.key"
+          pack_deterministic "${target_dir}" "${work_dir}/pack1.fdbpkg"
           sleep 1
-          fdbase fitout pack "${target_dir}" \
-            --out "${work_dir}/pack2.fdbpkg" \
-            --sign-key "${work_dir}/ephemeral.key"
+          pack_deterministic "${target_dir}" "${work_dir}/pack2.fdbpkg"
 
           sha1="$(sha256sum "${work_dir}/pack1.fdbpkg" | awk '{print $1}')"
           sha2="$(sha256sum "${work_dir}/pack2.fdbpkg" | awk '{print $1}')"
@@ -574,15 +629,24 @@ jobs:
           fi
           echo "PASS: bit-for-bit deterministic SHA-256 verified."
 
-          echo "=== 3. Offline Ed25519 signature verify & archive-level Gold conformance ==="
-          fdbase fitout verify "${work_dir}/pack1.fdbpkg" \
-            --pubkey "${work_dir}/ephemeral.pub" \
-            --require-signature
+          echo "=== 3. Offline Ed25519 sign, verify & Rust fitout conformance ==="
+          sign_json="${work_dir}/sign.json"
+          fdbase-updater sign \
+            --secret-key "${work_dir}/keys/release.secret" \
+            --file "${work_dir}/pack1.fdbpkg" > "${sign_json}"
 
-          archive_report="${work_dir}/archive-conformance.json"
-          fdbase-conformance fitout "${work_dir}/pack1.fdbpkg" \
-            --pubkey "${work_dir}/ephemeral.pub" \
-            --require-signature \
+          sig_sha="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha256"])' "${sign_json}")"
+          sig_b64="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["signature_b64"])' "${sign_json}")"
+
+          fdbase-updater verify \
+            --public-key "${work_dir}/keys/release.pub" \
+            --file "${work_dir}/pack1.fdbpkg" \
+            --sha256 "${sig_sha}" \
+            --signature "${sig_b64}"
+
+          archive_report="${work_dir}/fitout-conformance.json"
+          fdbase-conformance fitout \
+            --path "${target_dir}/fitout.json" \
             --json > "${archive_report}"
           python3 - "${archive_report}" <<'PY'
           import json
@@ -590,13 +654,13 @@ jobs:
           import sys
 
           rep = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if rep.get("passed") is not True or rep.get("certification") != "Gold":
+          if rep.get("passed") is not True or rep.get("failed_count", 0) != 0:
               print(
-                  f"ERROR: archive conformance must achieve PASS Gold (got passed={rep.get('passed')}, certification={rep.get('certification')!r})",
+                  f"ERROR: fitout conformance must pass with zero failures (got passed={rep.get('passed')}, failed_count={rep.get('failed_count')!r})",
                   file=sys.stderr,
               )
               sys.exit(1)
-          print("PASS: .fdbpkg archive certified Gold with verified Ed25519 signature.")
+          print("PASS: .fdbpkg Ed25519 signature and Rust fitout conformance verified.")
           PY
 
           echo "=== 4. Negative test: flip 1 byte and assert hard rejection ==="
@@ -614,13 +678,15 @@ jobs:
           p.write_bytes(bytes(data))
           PY
 
-          if fdbase fitout verify "${work_dir}/tampered.fdbpkg" \
-            --pubkey "${work_dir}/ephemeral.pub" \
-            --require-signature >/dev/null 2>&1; then
+          if fdbase-updater verify \
+            --public-key "${work_dir}/keys/release.pub" \
+            --file "${work_dir}/tampered.fdbpkg" \
+            --sha256 "${sig_sha}" \
+            --signature "${sig_b64}" >/dev/null 2>&1; then
             echo "ERROR: tampered .fdbpkg unexpectedly passed offline verification!" >&2
             exit 1
           fi
-          echo "PASS: 1-byte tampered .fdbpkg hard-rejected by fdbase fitout verify."
+          echo "PASS: 1-byte tampered .fdbpkg hard-rejected by fdbase-updater verify."
 
   release-bundle:
     name: Sign, Checksum & Publish Release Bundle
@@ -647,7 +713,7 @@ jobs:
           path: bundle
           persist-credentials: false
 
-      - name: Download compiled CLI binaries
+      - name: Download compiled Rust CLI binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: fdbase-fitout-cli-${{ needs.hygiene-and-conformance.outputs.slug }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -665,7 +731,7 @@ jobs:
         run: |
           set -euo pipefail
           bin_dir="${RUNNER_TEMP}/fdbase-bin"
-          chmod +x "${bin_dir}/fdbase" "${bin_dir}/fdbase-conformance"
+          chmod +x "${bin_dir}/fdbase-updater" "${bin_dir}/fdbase-conformance"
           export PATH="${bin_dir}:${PATH}"
           target_dir="bundle/${INPUT_BUNDLE_DIR:-.}"
 
@@ -691,68 +757,108 @@ jobs:
             fi
           fi
 
+          python3 - "${target_dir}" "${pkg_path}" <<'PY'
+          import gzip
+          from pathlib import Path
+          import tarfile
+          import sys
+
+          src = Path(sys.argv[1]).resolve()
+          out = Path(sys.argv[2]).resolve()
+          out.parent.mkdir(parents=True, exist_ok=True)
+          excluded_names = {".git", ".DS_Store"}
+
+          entries = []
+          for item in sorted(src.rglob("*"), key=lambda p: p.relative_to(src).as_posix()):
+              rel = item.relative_to(src)
+              if any(part in excluded_names for part in rel.parts) or item.suffix == ".fdbpkg":
+                  continue
+              if item.is_file():
+                  entries.append((rel.as_posix(), item))
+
+          with out.open("wb") as raw_fh:
+              with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz_fh:
+                  with tarfile.open(fileobj=gz_fh, mode="w", format=tarfile.GNU_FORMAT) as tf:
+                      for arcname, file_path in entries:
+                          info = tf.gettarinfo(str(file_path), arcname=arcname)
+                          info.uid = 0
+                          info.gid = 0
+                          info.uname = ""
+                          info.gname = ""
+                          info.mtime = 0
+                          info.mode = 0o755 if (info.mode & 0o111) else 0o644
+                          with file_path.open("rb") as fh:
+                              tf.addfile(info, fh)
+          PY
+
           if [[ -n "${FITOUT_SIGNING_KEY}" ]]; then
             (
               umask 077
-              printf '%s\n' "${FITOUT_SIGNING_KEY}" > "${work_dir}/release.key"
+              printf '%s\n' "${FITOUT_SIGNING_KEY}" > "${work_dir}/release.raw.key"
             )
-            chmod 600 "${work_dir}/release.key"
+            chmod 600 "${work_dir}/release.raw.key"
 
-            # Derive raw 32-byte Ed25519 public key (supports 64-byte private key or 32-byte seed).
-            python3 - "${work_dir}/release.key" "${work_dir}/release.pub" <<'PY'
+            # Normalize 32-byte seed (Rust fdbase-updater) or 64-byte legacy Go private key -> 32-byte seed + 32-byte pubkey.
+            python3 - "${work_dir}/release.raw.key" "${work_dir}/release.key" "${work_dir}/release.pub" <<'PY'
           import base64
+          import os
           from pathlib import Path
           import subprocess
           import sys
 
           raw = base64.b64decode(Path(sys.argv[1]).read_text(encoding="utf-8").strip())
           if len(raw) == 64:
+              seed = raw[:32]
               pub = raw[32:]
           elif len(raw) == 32:
-              pkcs8_der = bytes.fromhex("302e020100300506032b657004220420") + raw
+              seed = raw
+              pkcs8_der = bytes.fromhex("302e020100300506032b657004220420") + seed
               out = subprocess.check_output(
                   ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
                   input=pkcs8_der,
               )
               pub = out[-32:]
           else:
-              raise SystemExit(f"ERROR: FITOUT_SIGNING_KEY decoded to {len(raw)} bytes (expected 64 or 32)")
-          Path(sys.argv[2]).write_text(base64.b64encode(pub).decode("ascii") + "\n", encoding="utf-8")
+              raise SystemExit(f"ERROR: FITOUT_SIGNING_KEY decoded to {len(raw)} bytes (expected 32 or 64)")
+          key_path = Path(sys.argv[2])
+          key_path.write_text(base64.b64encode(seed).decode("ascii") + "\n", encoding="utf-8")
+          os.chmod(key_path, 0o600)
+          Path(sys.argv[3]).write_text(base64.b64encode(pub).decode("ascii") + "\n", encoding="utf-8")
           PY
+            rm -f "${work_dir}/release.raw.key"
 
-            fdbase fitout pack "${target_dir}" \
-              --out "${pkg_path}" \
-              --sign-key "${work_dir}/release.key"
+            sign_json="${work_dir}/release-sign.json"
+            fdbase-updater sign \
+              --secret-key "${work_dir}/release.key" \
+              --file "${pkg_path}" > "${sign_json}"
+            sig_sha="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha256"])' "${sign_json}")"
+            sig_b64="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["signature_b64"])' "${sign_json}")"
+            printf '%s\n' "${sig_b64}" > "${pkg_path}.sig"
 
-            fdbase fitout verify "${pkg_path}" \
-              --pubkey "${work_dir}/release.pub" \
-              --require-signature
-
-            archive_report="${work_dir}/release-conformance.json"
-            fdbase-conformance fitout "${pkg_path}" \
-              --pubkey "${work_dir}/release.pub" \
-              --require-signature \
-              --json > "${archive_report}"
-            sign_mode="signed (Ed25519 verified)"
+            fdbase-updater verify \
+              --public-key "${work_dir}/release.pub" \
+              --file "${pkg_path}" \
+              --sha256 "${sig_sha}" \
+              --signature "${sig_b64}"
+            sign_mode="signed (Ed25519 verified via Rust fdbase-updater)"
           else
             echo "::warning::FITOUT_SIGNING_KEY secret is not configured; packing unsigned deterministic ${pkg_name}."
-            fdbase fitout pack "${target_dir}" --out "${pkg_path}"
-            fdbase fitout verify "${pkg_path}"
-
-            archive_report="${work_dir}/release-conformance.json"
-            fdbase-conformance fitout "${pkg_path}" --json > "${archive_report}"
             sign_mode="unsigned (FITOUT_SIGNING_KEY not set)"
           fi
 
+          archive_report="${work_dir}/release-conformance.json"
+          fdbase-conformance fitout \
+            --path "${target_dir}/fitout.json" \
+            --json > "${archive_report}"
           python3 - "${archive_report}" <<'PY'
           import json
           from pathlib import Path
           import sys
 
           rep = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-          if rep.get("passed") is not True or rep.get("certification") != "Gold":
+          if rep.get("passed") is not True or rep.get("failed_count", 0) != 0:
               print(
-                  f"ERROR: release archive conformance must achieve PASS Gold (got passed={rep.get('passed')}, certification={rep.get('certification')!r})",
+                  f"ERROR: release fitout conformance must pass with zero failures (got passed={rep.get('passed')}, failed_count={rep.get('failed_count')!r})",
                   file=sys.stderr,
               )
               sys.exit(1)

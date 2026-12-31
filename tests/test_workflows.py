@@ -639,7 +639,17 @@ class TestControlPlaneAndParity(unittest.TestCase):
         rust_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-rust-ci.yml").read_text(encoding="utf-8"))
         rust_triggers = rust_wf.get("on") if "on" in rust_wf else rust_wf.get(True)
         rust_inputs = rust_triggers["workflow_call"]["inputs"]
-        for key in ("working-directory", "mode", "run-fmt", "run-clippy", "test-args", "extra-command", "timeout-minutes"):
+        for key in (
+            "working-directory",
+            "mode",
+            "run-fmt",
+            "run-clippy",
+            "test-args",
+            "extra-command",
+            "conformance-manifests",
+            "core-ref",
+            "timeout-minutes",
+        ):
             self.assertIn(key, rust_inputs)
 
         pnpm_wf = yaml.safe_load((WORKFLOWS_DIR / "reusable-pnpm-ci.yml").read_text(encoding="utf-8"))
@@ -1004,6 +1014,38 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
             self.assertTrue(summary_file.is_file())
             self.assertIn("Reusable Python CI", summary_file.read_text(encoding="utf-8"))
 
+    def test_no_legacy_go_conformance_compilation_in_workflows(self) -> None:
+        legacy_markers = (
+            "./cmd/fdbase-conformance",
+            "./cmd/fdbase",
+            "HEAD:server",
+            "core/server/go.mod",
+            "core/server/go.sum",
+        )
+        violations: list[str] = []
+        for wf in sorted(WORKFLOWS_DIR.glob("*.yml")):
+            text = wf.read_text(encoding="utf-8")
+            for marker in legacy_markers:
+                if marker in text:
+                    violations.append(f"{wf.name} still references legacy Go conformance marker {marker!r}")
+        self.assertEqual(violations, [], "\n".join(violations))
+
+        # Verify profile/README.md reflects pure-Rust microkernel, 15 Core Plugins, 7 pure-Rust plugins, 4 commercial Fit-Outs
+        profile_text = (ROOT / "profile" / "README.md").read_text(encoding="utf-8")
+        for expected in (
+            "15 Obsidian-style Core Plugins",
+            "7 curated pure-Rust plugins",
+            "4 commercial turnkey Fit-Outs",
+            "fdbased",
+            "fdbase-conformance",
+            "channel-feishu",
+            "ext-office-refinery",
+            "fitout-foreign-trade",
+            "fitout-oem-manufacturing",
+        ):
+            self.assertIn(expected, profile_text, f"profile/README.md missing expected Rust cutover text: {expected!r}")
+        self.assertNotIn("single static Go binary", profile_text)
+
     def test_reusable_conformance_behavioral_execution(self) -> None:
         step_run = self._get_step_run(
             "reusable-conformance.yml", "conformance", "Build & run authoritative fdbase-conformance"
@@ -1026,27 +1068,32 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
             fake_conf.chmod(0o755)
 
             ws = tmp / "repo"
-            for rel in (
-                "pkg-a/fdbase-extension.json",
-                "pkg-a/ontology.yaml",
-                "node_modules/ignored/fdbase-extension.json",
-                "node_modules/ignored/ontology.yaml",
-                ".git/hooks/fdbase-extension.json",
+            for rel, body in (
+                ("pkg-a/fdbase-extension.json", "{}\n"),
+                ("pkg-a/ontology.yaml", "object_types: []\n"),
+                ("pkg-a/fitout.json", "{}\n"),
+                ("pkg-a/openapi.json", "{}\n"),
+                ("node_modules/ignored/fdbase-extension.json", "{}\n"),
+                ("node_modules/ignored/ontology.yaml", "object_types: []\n"),
+                ("target/debug/fdbase-extension.json", "{}\n"),
+                (".git/hooks/fdbase-extension.json", "{}\n"),
             ):
                 p = ws / rel
                 p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text("{}\n", encoding="utf-8")
+                p.write_text(body, encoding="utf-8")
 
             base_env = {
                 **os.environ,
                 "MANIFEST_GLOB": "**/fdbase-extension.json",
-                "ONTOLOGY_GLOB": "**/ontology.yaml",
+                "ONTOLOGY_GLOB": "**/ontology.json, **/ontology.yaml",
+                "FITOUT_GLOB": "**/fitout.json",
+                "OPENAPI_GLOB": "**/openapi.json",
                 "CHECK_ONTOLOGY": "true",
-                "EXCLUDE_REGEX": r"(^|/)(node_modules|vendor|dist|\.git|_core_conformance)/",
+                "EXCLUDE_REGEX": r"(^|/)(node_modules|vendor|dist|target|\.git|_core_conformance)/",
                 "REQUIRE_MATCH": "true",
             }
 
-            # (i) Discovers real manifest & ontology while excluding node_modules/ & .git/
+            # (i) Discovers real manifest, ontology, fitout & openapi using Rust --path flags while excluding node_modules/, target/, .git/
             res_ok = subprocess.run(
                 ["python3", "-c", conformance_py, str(fake_conf)],
                 cwd=ws,
@@ -1056,9 +1103,12 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
             )
             self.assertEqual(res_ok.returncode, 0, msg=res_ok.stderr)
             calls = log_file.read_text(encoding="utf-8")
-            self.assertIn("manifest pkg-a/fdbase-extension.json", calls)
-            self.assertIn("ontology pkg-a/ontology.yaml", calls)
+            self.assertIn("manifest --path pkg-a/fdbase-extension.json", calls)
+            self.assertIn("ontology --path ", calls)
+            self.assertIn("fitout --path pkg-a/fitout.json", calls)
+            self.assertIn("openapi --path pkg-a/openapi.json", calls)
             self.assertNotIn("node_modules", calls)
+            self.assertNotIn("target/debug", calls)
             self.assertNotIn(".git", calls)
 
             # (ii) REQUIRE_MATCH=true fails closed when 0 manifests match
@@ -1085,7 +1135,7 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
             )
             self.assertEqual(res_no_ont.returncode, 0, msg=res_no_ont.stderr)
             no_ont_calls = log_file.read_text(encoding="utf-8")
-            self.assertIn("manifest pkg-a/fdbase-extension.json", no_ont_calls)
+            self.assertIn("manifest --path pkg-a/fdbase-extension.json", no_ont_calls)
             self.assertNotIn("ontology ", no_ont_calls)
 
             # (iv) Non-zero manifest check fails closed
@@ -1114,29 +1164,30 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
             runner_temp = tmp / "runner_temp"
             bin_dir = runner_temp / "fdbase-bin"
             bin_dir.mkdir(parents=True)
-            (tmp / "bundle" / "fitout-demo").mkdir(parents=True)
+            bundle_dir = tmp / "bundle" / "fitout-demo"
+            bundle_dir.mkdir(parents=True)
+            (bundle_dir / "fitout.json").write_text(
+                json.dumps({"pack_id": "fitout-demo", "name": "Demo", "version": "1.0.0"}),
+                encoding="utf-8",
+            )
 
-            fake_fdbase = bin_dir / "fdbase"
-            fake_fdbase.write_text(
+            fake_updater = bin_dir / "fdbase-updater"
+            fake_updater.write_text(
                 "#!/usr/bin/env bash\n"
                 "set -euo pipefail\n"
-                'if [[ "$1" == "fitout" && "$2" == "pack" ]]; then\n'
-                "  out=''\n"
-                '  while [[ $# -gt 0 ]]; do\n'
-                '    if [[ "$1" == "--out" ]]; then out="$2"; shift 2; else shift; fi\n'
-                "  done\n"
-                '  printf "dummy-fdbpkg-archive" > "${out}"\n'
-                'elif [[ "$1" == "fitout" && "$2" == "verify" ]]; then\n'
+                'if [[ "$1" == "sign" ]]; then\n'
+                '  echo \'{"sha256": "deadbeef", "signature_b64": "ZmFrZXNpZw==", "size_bytes": 12}\'\n'
+                'elif [[ "$1" == "verify" ]]; then\n'
                 "  exit 0\n"
                 "fi\n",
                 encoding="utf-8",
             )
-            fake_fdbase.chmod(0o755)
+            fake_updater.chmod(0o755)
 
             fake_conf = bin_dir / "fdbase-conformance"
             fake_conf.write_text(
                 "#!/usr/bin/env bash\n"
-                'echo \'{"passed": true, "certification": "Gold"}\'\n',
+                'echo \'{"suite": "fitout", "passed": true, "passed_count": 6, "failed_count": 0}\'\n',
                 encoding="utf-8",
             )
             fake_conf.chmod(0o755)
@@ -1177,6 +1228,7 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
             )
             self.assertEqual(res_global.returncode, 0, msg=res_global.stderr)
             rel_dir = tmp / "release-assets"
+            self.assertTrue((rel_dir / "fitout-demo-1.0.0.fdbpkg").is_file())
             self.assertTrue((rel_dir / "fitout-demo-1.0.0.sha256").is_file())
             self.assertFalse((rel_dir / "SHA256SUMS.txt").exists())
 
@@ -1194,8 +1246,83 @@ class TestReusableWorkflowBehavior(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(res_scoped.returncode, 0, msg=res_scoped.stderr)
+            self.assertTrue((rel_dir / "fitout-demo-1.0.0.fdbpkg").is_file())
             self.assertTrue((rel_dir / "fitout-demo-1.0.0.sha256").is_file())
             self.assertTrue((rel_dir / "SHA256SUMS.txt").is_file())
+
+    def test_reusable_fitout_deterministic_pack_and_tamper_reject_behavior(self) -> None:
+        verify_script = self._get_step_run(
+            "reusable-fitout-ci.yml",
+            "deterministic-pack-verify",
+            "Double-pack SHA-256 determinism, offline Ed25519 verify & 1-byte tamper rejection",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            runner_temp = tmp / "runner_temp"
+            bin_dir = runner_temp / "fdbase-bin"
+            bin_dir.mkdir(parents=True)
+            bundle_dir = tmp / "bundle" / "fitout-demo"
+            bundle_dir.mkdir(parents=True)
+            (bundle_dir / "fitout.json").write_text(
+                json.dumps({"pack_id": "fitout-demo", "name": "Demo", "version": "1.0.0"}),
+                encoding="utf-8",
+            )
+            (bundle_dir / "README.md").write_text("# Demo Fit-Out\n", encoding="utf-8")
+
+            fake_updater = bin_dir / "fdbase-updater"
+            fake_updater.write_text(
+                "#!/usr/bin/env python3\n"
+                "import hashlib, json, pathlib, sys\n"
+                "cmd = sys.argv[1]\n"
+                "args = sys.argv[2:]\n"
+                "def opt(name):\n"
+                "    i = args.index(name)\n"
+                "    return args[i + 1]\n"
+                "if cmd == 'keygen':\n"
+                "    d = pathlib.Path(opt('--out-dir'))\n"
+                "    d.mkdir(parents=True, exist_ok=True)\n"
+                "    (d / 'release.secret').write_text('secret\\n')\n"
+                "    (d / 'release.pub').write_text('pub\\n')\n"
+                "elif cmd == 'sign':\n"
+                "    data = pathlib.Path(opt('--file')).read_bytes()\n"
+                "    h = hashlib.sha256(data).hexdigest()\n"
+                "    print(json.dumps({'sha256': h, 'signature_b64': 'sig-' + h[:16], 'size_bytes': len(data)}))\n"
+                "elif cmd == 'verify':\n"
+                "    data = pathlib.Path(opt('--file')).read_bytes()\n"
+                "    h = hashlib.sha256(data).hexdigest()\n"
+                "    if h != opt('--sha256') or opt('--signature') != 'sig-' + h[:16]:\n"
+                "        sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            fake_updater.chmod(0o755)
+
+            fake_conf = bin_dir / "fdbase-conformance"
+            fake_conf.write_text(
+                "#!/usr/bin/env bash\n"
+                'echo \'{"suite": "fitout", "passed": true, "passed_count": 6, "failed_count": 0}\'\n',
+                encoding="utf-8",
+            )
+            fake_conf.chmod(0o755)
+
+            if not shutil.which("sha256sum"):
+                fake_sha = bin_dir / "sha256sum"
+                fake_sha.write_text("#!/usr/bin/env bash\nexec shasum -a 256 \"$@\"\n", encoding="utf-8")
+                fake_sha.chmod(0o755)
+
+            res = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", verify_script],
+                cwd=tmp,
+                env={
+                    **os.environ,
+                    "RUNNER_TEMP": str(runner_temp),
+                    "INPUT_BUNDLE_DIR": "fitout-demo",
+                },
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"stdout={res.stdout}\nstderr={res.stderr}")
+            self.assertIn("PASS: bit-for-bit deterministic SHA-256 verified.", res.stdout)
+            self.assertIn("PASS: 1-byte tampered .fdbpkg hard-rejected by fdbase-updater verify.", res.stdout)
 
 
 if __name__ == "__main__":

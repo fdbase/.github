@@ -9,10 +9,20 @@ on:
         type: string
         default: "**/fdbase-extension.json"
       ontology-glob:
-        description: "Glob pattern(s) for ontology.yaml files when check-ontology is true"
+        description: "Glob pattern(s) for ontology.json / ontology.yaml files when check-ontology is true"
         required: false
         type: string
-        default: "**/ontology.yaml"
+        default: "**/ontology.json, **/ontology.yaml"
+      fitout-glob:
+        description: "Optional glob pattern(s) for fitout.json files to validate with fdbase-conformance fitout"
+        required: false
+        type: string
+        default: ""
+      openapi-glob:
+        description: "Optional glob pattern(s) for OpenAPI 3.1 JSON files to validate with fdbase-conformance openapi"
+        required: false
+        type: string
+        default: ""
       check-ontology:
         description: "Run fdbase-conformance ontology on matched ontology-glob files"
         required: false
@@ -22,14 +32,14 @@ on:
         description: "Regex for paths excluded from glob discovery"
         required: false
         type: string
-        default: "(^|/)(node_modules|vendor|dist|\\.git|_core_conformance)/"
+        default: "(^|/)(node_modules|vendor|dist|target|\\.git|_core_conformance)/"
       require-match:
         description: "Fail closed if zero fdbase-extension.json files match manifest-glob"
         required: false
         type: boolean
         default: true
       core-ref:
-        description: "Git ref (branch, tag, or commit SHA) of fdbase/fdbase used to build fdbase-conformance"
+        description: "Git ref (branch, tag, or commit SHA) of fdbase/fdbase used to build Rust fdbase-conformance"
         required: false
         type: string
         default: "main"
@@ -37,14 +47,14 @@ on:
         description: "Job timeout in minutes"
         required: false
         type: number
-        default: 10
+        default: 15
 
 permissions:
   contents: read
 
 jobs:
   conformance:
-    name: Authoritative fdbase-conformance Gate
+    name: Authoritative Rust fdbase-conformance Gate
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
@@ -53,7 +63,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Shallow fetch public fdbase/fdbase core (anonymous, Private-repo safe)
+      - name: Shallow fetch public fdbase/fdbase Rust core (anonymous, Private-repo safe)
         env:
           CORE_REF: ${{ inputs.core-ref }}
         run: |
@@ -66,45 +76,46 @@ jobs:
           git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
           git -C "${core_dir}" checkout -q FETCH_HEAD
           core_sha="$(git -C "${core_dir}" rev-parse HEAD)"
-          server_tree="$(git -C "${core_dir}" rev-parse HEAD:server)"
-          gosum_sha="$(sha256sum "${core_dir}/server/go.sum" | awk '{print $1}')"
+          rust_tree="$(git -C "${core_dir}" rev-parse HEAD:Cargo.toml HEAD:Cargo.lock HEAD:crates HEAD:bins | sha256sum | awk '{print $1}')"
+          cargo_lock_sha="$(sha256sum "${core_dir}/Cargo.lock" | awk '{print $1}')"
           {
             echo "CORE_DIR=${core_dir}"
             echo "CORE_SHA=${core_sha}"
-            echo "CORE_SERVER_TREE=${server_tree}"
-            echo "CORE_GOSUM_SHA=${gosum_sha}"
+            echo "CORE_RUST_TREE=${rust_tree}"
+            echo "CORE_CARGO_LOCK_SHA=${cargo_lock_sha}"
           } >> "${GITHUB_ENV}"
-          echo "Checked out fdbase/fdbase@${CORE_REF} (${core_sha:0:12}, server-tree=${server_tree:0:12})"
+          echo "Checked out fdbase/fdbase@${CORE_REF} (${core_sha:0:12}, rust-tree=${rust_tree:0:12})"
 
-      - name: Restore compiled fdbase-conformance binary cache
+      - name: Restore compiled Rust fdbase-conformance binary cache
         id: conf-bin-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/fdbase-conformance-bin
-          key: conformance-bin-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_SERVER_TREE }}
+          key: conformance-rust-bin-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_RUST_TREE }}
 
-      - name: Setup Go
+      - name: Setup Rust toolchain
         if: ${{ steps.conf-bin-cache.outputs.cache-hit != 'true' }}
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: ${{ env.CORE_DIR }}/server/go.mod
-          cache: false
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Restore & Save conformance Go build cache
+      - name: Restore & Save conformance Cargo build cache
         if: ${{ steps.conf-bin-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_GOSUM_SHA }}
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ runner.temp }}/fdbase-core/target
+          key: conformance-rust-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_CARGO_LOCK_SHA }}
           restore-keys: |
-            conformance-go-v2-${{ runner.os }}-${{ runner.arch }}-
+            conformance-rust-cargo-v1-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build & run authoritative fdbase-conformance
         env:
           MANIFEST_GLOB: ${{ inputs.manifest-glob }}
           ONTOLOGY_GLOB: ${{ inputs.ontology-glob }}
+          FITOUT_GLOB: ${{ inputs.fitout-glob }}
+          OPENAPI_GLOB: ${{ inputs.openapi-glob }}
           CHECK_ONTOLOGY: ${{ inputs.check-ontology }}
           EXCLUDE_REGEX: ${{ inputs.exclude-regex }}
           REQUIRE_MATCH: ${{ inputs.require-match }}
@@ -114,21 +125,28 @@ jobs:
           mkdir -p "${bin_dir}"
           if [[ ! -x "${bin_dir}/fdbase-conformance" ]]; then
             (
-              cd "${CORE_DIR}/server"
-              go build -trimpath -o "${bin_dir}/fdbase-conformance" ./cmd/fdbase-conformance
+              cd "${CORE_DIR}"
+              cargo build --release --locked --bin fdbase-conformance
             )
+            cp "${CORE_DIR}/target/release/fdbase-conformance" "${bin_dir}/fdbase-conformance"
           fi
           chmod +x "${bin_dir}/fdbase-conformance"
-          "${bin_dir}/fdbase-conformance" version
+          "${bin_dir}/fdbase-conformance" --version
+
+          if [[ "${CHECK_ONTOLOGY}" == "true" ]]; then
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check --break-system-packages pyyaml || python3 -m pip install --quiet --disable-pip-version-check pyyaml
+          fi
 
           python3 - "${bin_dir}/fdbase-conformance" <<'PY'
           from __future__ import annotations
 
+          import json
           import os
           from pathlib import Path
           import re
           import subprocess
           import sys
+          import tempfile
 
           bin_path = sys.argv[1]
           root = Path(".")
@@ -157,7 +175,7 @@ jobs:
 
           failures: list[str] = []
           for mf in manifests:
-              res = subprocess.run([bin_path, "manifest", mf.as_posix()], text=True, capture_output=True)
+              res = subprocess.run([bin_path, "manifest", "--path", mf.as_posix()], text=True, capture_output=True)
               if res.returncode != 0:
                   msg = (res.stderr or res.stdout).strip()
                   failures.append(f"manifest {mf.as_posix()}: {msg}")
@@ -167,13 +185,40 @@ jobs:
           ontologies: list[Path] = []
           if check_ontology and os.environ.get("ONTOLOGY_GLOB", "").strip():
               ontologies = resolve_globs(os.environ["ONTOLOGY_GLOB"])
-              for ont in ontologies:
-                  res = subprocess.run([bin_path, "ontology", ont.as_posix()], text=True, capture_output=True)
-                  if res.returncode != 0:
-                      msg = (res.stderr or res.stdout).strip()
-                      failures.append(f"ontology {ont.as_posix()}: {msg}")
-                  else:
-                      print(f"PASS [ontology]: {ont.as_posix()}")
+              with tempfile.TemporaryDirectory() as tmp_dir:
+                  for idx, ont in enumerate(ontologies):
+                      target_path = ont
+                      if ont.suffix.lower() in (".yaml", ".yml"):
+                          import yaml  # type: ignore
+
+                          doc = yaml.safe_load(ont.read_text(encoding="utf-8"))
+                          converted = Path(tmp_dir) / f"ontology-{idx}.json"
+                          converted.write_text(json.dumps(doc), encoding="utf-8")
+                          target_path = converted
+                      res = subprocess.run([bin_path, "ontology", "--path", target_path.as_posix()], text=True, capture_output=True)
+                      if res.returncode != 0:
+                          msg = (res.stderr or res.stdout).strip()
+                          failures.append(f"ontology {ont.as_posix()}: {msg}")
+                      else:
+                          print(f"PASS [ontology]: {ont.as_posix()}")
+
+          fitouts = resolve_globs(os.environ.get("FITOUT_GLOB", ""))
+          for fo in fitouts:
+              res = subprocess.run([bin_path, "fitout", "--path", fo.as_posix()], text=True, capture_output=True)
+              if res.returncode != 0:
+                  msg = (res.stderr or res.stdout).strip()
+                  failures.append(f"fitout {fo.as_posix()}: {msg}")
+              else:
+                  print(f"PASS [fitout]: {fo.as_posix()}")
+
+          openapis = resolve_globs(os.environ.get("OPENAPI_GLOB", ""))
+          for oa in openapis:
+              res = subprocess.run([bin_path, "openapi", "--path", oa.as_posix()], text=True, capture_output=True)
+              if res.returncode != 0:
+                  msg = (res.stderr or res.stdout).strip()
+                  failures.append(f"openapi {oa.as_posix()}: {msg}")
+              else:
+                  print(f"PASS [openapi]: {oa.as_posix()}")
 
           if failures:
               print(f"FAIL: {len(failures)} conformance violation(s):", file=sys.stderr)
@@ -182,12 +227,13 @@ jobs:
               sys.exit(1)
 
           summary_line = (
-              f"PASS: authoritative fdbase-conformance verified "
-              f"(manifests={len(manifests)}, ontologies={len(ontologies)})"
+              f"PASS: authoritative Rust fdbase-conformance verified "
+              f"(manifests={len(manifests)}, ontologies={len(ontologies)}, "
+              f"fitouts={len(fitouts)}, openapis={len(openapis)})"
           )
           print(summary_line)
           summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
           if summary_file:
               with Path(summary_file).open("a", encoding="utf-8") as fh:
-                  fh.write(f"### Reusable Conformance Gate\n\n- {summary_line}\n")
+                  fh.write(f"### Reusable Conformance Gate (Rust)\n\n- {summary_line}\n")
           PY

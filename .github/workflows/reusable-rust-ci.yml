@@ -33,6 +33,16 @@ on:
         required: false
         type: string
         default: ""
+      conformance-manifests:
+        description: "Optional glob(s) (relative to repo root, e.g. '**/fdbase-extension.json') to validate via authoritative Rust fdbase-conformance manifest"
+        required: false
+        type: string
+        default: ""
+      core-ref:
+        description: "Git ref of fdbase/fdbase used when conformance-manifests is non-empty"
+        required: false
+        type: string
+        default: "main"
       timeout-minutes:
         description: "Job timeout in minutes"
         required: false
@@ -116,3 +126,81 @@ jobs:
               echo "- **Mode**: \`${effective_mode}\` · **Workdir**: \`${INPUT_WORKDIR}\`"
             } >> "${GITHUB_STEP_SUMMARY}"
           fi
+
+      - name: Shallow fetch fdbase/fdbase Rust core for manifest conformance
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          CORE_REF: ${{ inputs.core-ref }}
+        run: |
+          set -euo pipefail
+          core_dir="${RUNNER_TEMP}/fdbase-core"
+          rm -rf "${core_dir}"
+          mkdir -p "${core_dir}"
+          git -C "${core_dir}" init -q
+          git -C "${core_dir}" remote add origin "https://github.com/fdbase/fdbase.git"
+          git -C "${core_dir}" -c http.extraheader= fetch --no-tags --depth 1 origin "${CORE_REF}"
+          git -C "${core_dir}" checkout -q FETCH_HEAD
+          rust_tree="$(git -C "${core_dir}" rev-parse HEAD:Cargo.toml HEAD:Cargo.lock HEAD:crates HEAD:bins | sha256sum | awk '{print $1}')"
+          cargo_lock_sha="$(sha256sum "${core_dir}/Cargo.lock" | awk '{print $1}')"
+          {
+            echo "CORE_DIR=${core_dir}"
+            echo "CORE_RUST_TREE=${rust_tree}"
+            echo "CORE_CARGO_LOCK_SHA=${cargo_lock_sha}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Restore compiled Rust fdbase-conformance binary cache
+        id: conf-bin-cache
+        if: ${{ inputs.conformance-manifests != '' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/fdbase-conformance-bin
+          key: conformance-rust-bin-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_RUST_TREE }}
+
+      - name: Restore & Save conformance Cargo cache
+        if: ${{ inputs.conformance-manifests != '' && steps.conf-bin-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ${{ runner.temp }}/fdbase-core/target
+          key: conformance-rust-cargo-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.CORE_CARGO_LOCK_SHA }}
+          restore-keys: |
+            conformance-rust-cargo-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Run authoritative fdbase-conformance manifest validation
+        if: ${{ inputs.conformance-manifests != '' }}
+        env:
+          MANIFEST_GLOB: ${{ inputs.conformance-manifests }}
+        run: |
+          set -euo pipefail
+          bin_dir="${RUNNER_TEMP}/fdbase-conformance-bin"
+          mkdir -p "${bin_dir}"
+          if [[ ! -x "${bin_dir}/fdbase-conformance" ]]; then
+            (cd "${CORE_DIR}" && cargo build --release --locked --bin fdbase-conformance)
+            cp "${CORE_DIR}/target/release/fdbase-conformance" "${bin_dir}/fdbase-conformance"
+          fi
+          chmod +x "${bin_dir}/fdbase-conformance"
+          "${bin_dir}/fdbase-conformance" --version
+          python3 - "${bin_dir}/fdbase-conformance" <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import sys
+
+          bin_path = sys.argv[1]
+          exclude_re = re.compile(r"(^|/)(node_modules|vendor|dist|target|\.git)/")
+          tokens = [t.strip() for t in re.split(r"[,\n\s]+", os.environ["MANIFEST_GLOB"]) if t.strip()]
+          found = sorted({
+              p for pat in tokens for p in Path(".").glob(pat)
+              if p.is_file() and not exclude_re.search(p.as_posix())
+          }, key=lambda p: p.as_posix())
+          if not found:
+              print("ERROR: zero manifests matched conformance-manifests", file=sys.stderr)
+              sys.exit(1)
+          for mf in found:
+              subprocess.run([bin_path, "manifest", "--path", mf.as_posix()], check=True)
+              print(f"PASS [manifest]: {mf.as_posix()}")
+          PY

@@ -8,7 +8,7 @@
   </picture>
 </a>
 
-### Open Enterprise Ontology · Ultra-Thin Zero-Trust Security Microkernel · Turnkey Fit-Out (`.fdbpkg`)
+### Pure-Rust Enterprise Ontology · Ultra-Thin Zero-Trust Microkernel · 15 Core Plugins · Turnkey Fit-Out (`.fdbpkg`)
 
 <p>
   <a href="https://fdbase.com"><strong>Website</strong></a> &middot;
@@ -24,7 +24,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://fdbase.com/screenshots/hub-ai-dark.webp">
     <source media="(prefers-color-scheme: light)" srcset="https://fdbase.com/screenshots/hub-ai-light.webp">
-    <img alt="FDBase — Open Enterprise Ontology, Studio & Governed AI Action Foundation" src="https://fdbase.com/screenshots/hub-ai-light.webp" width="100%">
+    <img alt="FDBase — Pure-Rust Open Enterprise Ontology, Obsidian-Style Core Plugins & Governed AI Action Foundation" src="https://fdbase.com/screenshots/hub-ai-light.webp" width="100%">
   </picture>
 </a>
 
@@ -34,10 +34,10 @@
 
 **FDBase** is a self-hosted, open-source Enterprise Data & Action Foundation built by **Ningbo Xinghe Chuangzhi Technology Co., Ltd. (宁波星核创智科技有限公司)** for Forward Deployed Engineering (FDE) teams and governed AI operations.
 
-- **Minimal Sovereign Stack**: Runs on a **single static Go binary + PostgreSQL 17 + standard S3** in **512 MB RAM** — zero proprietary databases, zero cluster bloat, zero vendor lock-in, free for single-organization self-hosting (with pure Apache-2.0 SDKs & extensions; see [docs/COMMERCIAL_LICENSE.md](https://github.com/fdbase/.github/blob/main/docs/COMMERCIAL_LICENSE.md) for commercial white-labeling and multi-tenant SaaS on `FDBase Open Source License` repositories).
-- **One Declarative Ontology, Five Surfaces**: Define `ObjectType`, `LinkType`, `Interface`, dynamic OSP/PSP security policies, and Kinetic `ActionType` once in `ontology.yaml` to power REST APIs, Streamable HTTP MCP tools for AI agents, zero-dependency typed OSDKs (TypeScript / Python / Go), declarative operational views, and sandboxed `fdbase eval` regression suites.
-- **Unbypassable L1 Zero-Trust Security Microkernel**: Auth/RBAC/OIDC (`Principal.Attrs` ABAC), row-level OSP filters, field-level PSP masking, Dual-UID process isolation (`10001`/`10002`), SSRF egress firewall, Vault secret custody, persistent HITL approval gates, immutable Audit Ledger, and Ed25519-signed updates.
-- **Zero-Fork Turnkey Fit-Out (`.fdbpkg`)**: Ship vertical industry solutions as cryptographically signed bundles with an isolated L5 Tenant Overlay — upgradeable and rollback-safe without ever forking the core server.
+- **Pure-Rust Sovereign Microkernel (`fdbased`)**: Ships as a **single native Rust binary + PostgreSQL 17 + standard S3** in **512 MB RAM** — zero GC pauses, zero proprietary databases, zero cluster bloat, free for single-organization self-hosting (with pure Apache-2.0 SDKs & plugins; see [docs/COMMERCIAL_LICENSE.md](https://github.com/fdbase/.github/blob/main/docs/COMMERCIAL_LICENSE.md) for commercial white-labeling and multi-tenant SaaS on `FDBase Open Source License` repositories).
+- **15 Obsidian-Style Toggleable Core Plugins**: Built-in, zero-iframe native modules (`core.chat`, `core.kb`, `core.tables`, `core.calendar`, `core.meetings`, `core.projects`, `core.collab`, `core.refinery`, `core.rag`, `core.gitkb`, `core.workflows`, `core.ontology`, `core.connectors`, `core.channels`, `core.devstudio`) that can be enabled per workspace without bloating the L1 microkernel.
+- **Unbypassable L1 Zero-Trust Security Microkernel**: Auth/RBAC/OIDC (`Principal.Attrs` ABAC), row-level OSP filters, field-level PSP masking, Wasmtime / Wire v2 JSON-RPC 2.0 / MCP plugin sandboxes, SSRF egress firewall, Vault secret custody, persistent HITL approval gates, immutable Audit Ledger, and Ed25519-signed atomic updates (`fdbase-updater`).
+- **Zero-Fork Turnkey Fit-Out (`.fdbpkg`)**: Ship vertical industry solutions as deterministic, Ed25519-signed declarative bundles with an RFC 7396 L5 Tenant Overlay — upgradeable and rollback-safe without ever forking the core server.
 
 ## Quick Start
 
@@ -55,14 +55,16 @@ Open **`http://localhost:8080`** to explore the Zero-API-Key `/setup` interactiv
 
 ## Repository Architecture
 
-| Repository | Role |
-| :--- | :--- |
-| [`fdbase/fdbase`](https://github.com/fdbase/fdbase) | Core single-binary Go server, Web OS, Studio, CLI, Ontology & Connector engines, and typed OSDKs |
-| [`fdbase/desktop`](https://github.com/fdbase/desktop) | Cross-platform desktop app (Electron thin shell + Rust edge local compute daemon) |
-| [`fdbase/ios`](https://github.com/fdbase/ios) | Pure-native iOS client (Swift 6 + SwiftUI) with native 14+9 L1 Tone IR |
-| [`fdbase/android`](https://github.com/fdbase/android) | Pure-native Android client (Kotlin 2 + Jetpack Compose) with native 14+9 L1 Tone IR |
-| [`fdbase/plugins`](https://github.com/fdbase/plugins) | Unified pure Apache-2.0 official ecosystem: 53 plugins (Workspace Suite, IM channels, KB/cloud/PM connectors, Office suite, ASR & Tier D runtimes), `officekit/` (`fdb.docir/v2` + OOXML converter), zero-code `templates/` & `themes/`, and Ed25519-signed `registry/` |
-| [`fdbase/site`](https://github.com/fdbase/site) | Official website (`fdbase.com`) and release / registry edge gateway |
+| Repository | Stack & Scope | Role |
+| :--- | :--- | :--- |
+| [`fdbase/fdbase`](https://github.com/fdbase/fdbase) | Pure Rust (Edition 2024) + React/TS Web OS | Thin L1 zero-trust microkernel (`fdbased`), **15 Obsidian-style Core Plugins** (`core.chat`, `core.kb`, `core.tables`, `core.calendar`, `core.meetings`, `core.projects`, `core.collab`, `core.refinery`, `core.rag`, `core.gitkb`, `core.workflows`, `core.ontology`, `core.connectors`, `core.channels`, `core.devstudio`), `fdbase-cli`, `fdbase-updater`, and `fdbase-conformance` |
+| [`fdbase/plugins`](https://github.com/fdbase/plugins) | Pure Rust (`Apache-2.0`) | Official Wire v2 JSON-RPC 2.0 plugin SDK (`fdbase-plugin-sdk`), **7 curated pure-Rust plugins** (`channel-feishu`, `channel-wecom`, `channel-email`, `ext-conn-feishu`, `ext-office-refinery`, `ext-matrix-extractor`, `ext-webhook-ingest`), declarative `templates/` & `themes/`, and TUF-Lite signed `registry/` |
+| `fdbase/fitouts` *(Private Commercial)* | Declarative L4 `.fdbpkg` | **4 commercial turnkey Fit-Outs** (`fitout-foreign-trade`, `fitout-law-firm`, `fitout-interior-renovation`, `fitout-oem-manufacturing`) with OSP/PSP security evals, RFC 7396 L5 overlays, and Ed25519-signed `.fdbpkg` delivery (see [Commercial License](https://github.com/fdbase/.github/blob/main/docs/COMMERCIAL_LICENSE.md)) |
+| [`fdbase/desktop`](https://github.com/fdbase/desktop) | Electron + Rust `edge-core` | Cross-platform desktop app (thin Electron shell + Rust local compute daemon) |
+| [`fdbase/ios`](https://github.com/fdbase/ios) | Swift 6 + SwiftUI | Pure-native iOS client with native Tone IR |
+| [`fdbase/android`](https://github.com/fdbase/android) | Kotlin 2 + Jetpack Compose | Pure-native Android client with native Tone IR |
+| [`fdbase/site`](https://github.com/fdbase/site) | Astro + Cloudflare R2 | Official website (`fdbase.com`) and signed release / registry edge gateway |
+| [`fdbase/.github`](https://github.com/fdbase/.github) | GitHub Actions (`Apache-2.0`) | Organization governance, AI-Native Trunk-Based CI/CD standard, and reusable Rust conformance & Fit-Out workflows |
 
 ## Links & Community
 
